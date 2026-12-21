@@ -135,9 +135,9 @@ def build_agent(model_name: str | None = None) -> Any:
             "优先委托旅游商品推荐子代理处理。"
             "当任务涉及创建新 skill、修改已有 skill、优化触发描述、设计测试用例、"
             "评估 skill 效果或规划 skill 迭代时，优先使用本地的 skill-creator skill。"
-            "当任务涉及世界杯足球比赛比分预测、国家队对阵分析、足球赛事概率预测时，"
-            "优先使用本地的世界杯比分预测 skill，基于FIFA排名、历史战绩、球员状态等"
-            "核心变量进行分层概率分析，并输出明确的预测比分。"
+            "当任务涉及足球比赛比分预测、对阵胜负分析、足球赛事概率预测时，"
+            "优先使用本地的 match-score-prediction skill，"
+            "按该 skill 的流程分析，并输出明确的概率和比分。"
             "如果用户一次要求多个交付物，请分节完成，并为每一部分使用最合适的 skill。"
         ),
         backend=backend,
@@ -163,9 +163,10 @@ def run_validation(
     prompt: str,
     model_name: str | None = None,
     scenario: str | None = None,
+    config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     agent = build_agent(model_name)
-    result = agent.invoke({"messages": [{"role": "user", "content": prompt}]})
+    result = agent.invoke({"messages": [{"role": "user", "content": prompt}]}, config=config)
     messages = result.get("messages", [])
     final_text = extract_text(messages[-1]) if messages else ""
     return {

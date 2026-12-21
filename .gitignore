@@ -8,7 +8,8 @@ wheels/
 
 # Virtual environments
 .venv
-
+# 虚拟配置
+config/*.toml
 # Generated skills data (keep structure, ignore content)
 generated_skills/*/predictions/*.json
 generated_skills/*/results/*.json

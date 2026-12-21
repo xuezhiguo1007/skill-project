@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "competition": "西甲",
+  "stage": "联赛常规轮次（轮次未核实）",
+  "home": "毕尔巴鄂",
+  "away": "贝蒂斯",
+  "confidence": "低",
+  "key_risk": "毕尔巴鄂中前场主力伤停或连续作战体能下滑，主场压迫强度不足，比赛被拖成 0-0 或 0-1",
+  "missing_data": [
+    "赛事归属更正：用户表格写英超，实为西甲",
+    "2026/27 赛季西甲实时积分榜与净胜球",
+    "两队伤停与停赛名单",
+    "两队预计首发与轮换幅度",
+    "两队最近 5 场各项赛事战绩与进失球",
+    "两队近年直接交锋记录",
+    "两队上一场到本场的休息天数与前后一周赛程",
+    "场地与气候条件",
+    "2026/27 赛季西甲主胜/平/客胜比例与场均进球",
+    "2026/27 赛季西甲冬歇期与国王杯轮次日程"
+  ],
+  "lessons_applied": [],
+  "kickoff": "2026-12-22",
+  "neutral": false,
+  "probabilities": {
+    "home": 43,
+    "draw": 28,
+    "away": 29
+  },
+  "scores": [
+    {
+      "score": "1-1",
+      "prob": 14.0
+    },
+    {
+      "score": "1-0",
+      "prob": 12.0
+    },
+    {
+      "score": "2-1",
+      "prob": 9.0
+    },
+    {
+      "score": "0-0",
+      "prob": 9.0
+    },
+    {
+      "score": "2-0",
+      "prob": 7.0
+    }
+  ],
+  "expected_goals": {
+    "home": 1.3,
+    "away": 1.0
+  },
+  "total_goals_band": "2-3",
+  "match_id": "20261222-毕尔巴鄂-vs-贝蒂斯",
+  "skill_version": "0.1.1",
+  "predicted_at": "2026-12-21T19:40:24+08:00",
+  "result": null,
+  "report": "data/match-prediction/reports/20261221-194024-里奥阿维-vs-本菲卡.md"
+}

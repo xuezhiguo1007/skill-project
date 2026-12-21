@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "competition": "葡超",
+  "stage": "联赛常规轮次（轮次未核实）",
+  "home": "法马利康",
+  "away": "波尔图",
+  "confidence": "低",
+  "key_risk": "波尔图在密集赛程中大幅轮换或欧战分心，进攻效率下滑，被法马利康低位防守拖成 0-0/1-1",
+  "missing_data": [
+    "2026/27 赛季葡超实时积分榜与净胜球",
+    "两队伤停与停赛名单",
+    "两队预计首发与轮换幅度",
+    "两队最近 5 场各项赛事战绩与进失球",
+    "两队近年直接交锋记录",
+    "两队上一场到本场的休息天数与前后一周赛程",
+    "场地与气候条件",
+    "2026/27 赛季葡超主胜/平/客胜比例与场均进球",
+    "波尔图欧战与联赛杯日程"
+  ],
+  "lessons_applied": [],
+  "kickoff": "2026-12-22",
+  "neutral": false,
+  "probabilities": {
+    "home": 16,
+    "draw": 25,
+    "away": 59
+  },
+  "scores": [
+    {
+      "score": "0-1",
+      "prob": 13.0
+    },
+    {
+      "score": "0-2",
+      "prob": 13.0
+    },
+    {
+      "score": "1-2",
+      "prob": 11.0
+    },
+    {
+      "score": "1-1",
+      "prob": 10.0
+    },
+    {
+      "score": "0-3",
+      "prob": 7.0
+    }
+  ],
+  "expected_goals": {
+    "home": 0.6,
+    "away": 1.7
+  },
+  "total_goals_band": "2-3",
+  "match_id": "20261222-法马利康-vs-波尔图",
+  "skill_version": "0.1.1",
+  "predicted_at": "2026-12-21T19:40:24+08:00",
+  "result": null,
+  "report": "data/match-prediction/reports/20261221-194024-里奥阿维-vs-本菲卡.md"
+}

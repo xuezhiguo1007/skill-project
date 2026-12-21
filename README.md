@@ -37,6 +37,7 @@
 - `skills/travel-shopping`
 - `skills/skill-creator`
 - `skills/worldcup-prediction`
+- `skills/match-score-prediction`
 
 当前验证接口：
 
@@ -108,6 +109,26 @@
 - 一个 skill 是否能随着后续 query 持续扩展
 - 新生成的 skill 是否能自动进入后续 skill 路由链路
 
+### 4. 比分预测自进化 skill
+
+`skills/match-score-prediction` 是一个不限赛事的足球比分预测 skill，带有“预测 → 开奖打分 → 诊断偏差 → 修订 skill”的闭环：
+
+1. 预测时按 skill 输出报告，报告末尾带有结构化的 `prediction-record`，由脚本保存到 `data/match-prediction/records/`
+2. 比赛结束后记录实际比分，脚本计算方向命中、比分命中、对数损失等指标
+3. 脚本生成复盘报告，标出样本量足够且偏差明显的分组（平局概率、热门球队信心、预期进球、置信度区分度等）
+4. 诊断流程和修改规则见 `skills/match-score-prediction/references/evolution-playbook.md`：不足 10 场已开奖预测时不修改 skill，修改需要用户确认，每次修改都升版本并写入变更记录
+
+命令行方式：
+
+```bash
+python skills/match-score-prediction/scripts/matchpred.py save --file <预测报告.md>
+python skills/match-score-prediction/scripts/matchpred.py resolve <match_id> 2-1 --note "赛后备注"
+python skills/match-score-prediction/scripts/matchpred.py report
+python skills/match-score-prediction/scripts/matchpred.py pack
+```
+
+HTTP 接口见下面的示例 7 和示例 8。
+
 ## 项目结构图
 
 ```text
@@ -120,8 +141,16 @@ skill-project
 │   │   └── SKILL.md
 │   ├── skill-creator
 │   │   └── SKILL.md
-│   └── worldcup-prediction
-│       └── SKILL.md
+│   ├── worldcup-prediction
+│   │   └── SKILL.md
+│   └── match-score-prediction
+│       ├── SKILL.md
+│       ├── references
+│       │   ├── competitions.md
+│       │   ├── lessons.md
+│       │   └── evolution-playbook.md
+│       └── scripts
+│           └── matchpred.py
 ├── data
 │   ├── travel
 │   │   ├── destination-guide.md
@@ -269,6 +298,8 @@ UV_CACHE_DIR=/tmp/uv-cache uv run python -m skill_project
 - `GET /api/v1/scenarios`
 - `POST /api/v1/validate-skill`
 - `POST /api/v1/run-scenario`
+- `POST /api/v1/match-prediction/predict`
+- `POST /api/v1/match-prediction/results`
 - `GET /api/v1/evolution-skills`
 - `POST /api/v1/evolution-skills/evolve`
 - `POST /api/v1/langgraph-skill`
@@ -388,6 +419,49 @@ curl -X POST http://127.0.0.1:8000/api/v1/validate-skill \
   }'
 ```
 
+### 7. 批量预测比分
+
+一次传入 1 到 10 场对阵，返回每场的概率、比分和完整报告。模型调用是同步的，耗时可达到分钟级。
+
+请求期间服务端控制台会输出每一步的进度：第几次调用模型、读取了哪些文件、最终报告的字数，以及每场比赛的记录是否保存成功。实测 4 场比赛约 40 秒，主要时间花在生成报告上。客户端的超时时间建议设置为 3 分钟以上。
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/match-prediction/predict \
+  -H "Content-Type: application/json" \
+  -d '{
+    "matches": [
+      {"home": "阿森纳", "away": "切尔西", "competition": "英超", "stage": "第17轮", "kickoff": "2026-12-27"},
+      {"home": "利物浦", "away": "曼城"},
+      {"home": "皇家马德里", "away": "巴塞罗那"},
+      {"home": "拜仁慕尼黑", "away": "多特蒙德"}
+    ]
+  }'
+```
+
+`competition`、`stage`、`kickoff` 可以不传，由模型查证后填写。`data.predictions` 中每场比赛对应一个元素：
+
+- `prediction`：最可能的方向、胜平负概率、按概率排序的比分、预期进球、总进球区间、置信度、关键风险
+- `match_id`：回填实际比分时使用
+- `status`：`saved` 新保存；`unchanged` 与已有预测相同；`locked` 该场已开奖，返回的是当时的预测；`conflict` 已有另一份未开奖的预测，返回的是已保存的那份；`missing` 模型没有为这场生成预测记录；`invalid` 模型给出的概率等字段不合规
+- `report`：完整分析报告的保存路径；`data.report` 是模型输出的完整报告
+
+同一场比赛重复调用不会覆盖已有预测。需要用新预测替换未开奖的旧预测时，在请求中传 `"force": true`。传 `"save": false` 时只返回预测，不保存记录。
+
+### 8. 回填实际比分并评估预测
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/match-prediction/results \
+  -H "Content-Type: application/json" \
+  -d '{
+    "results": [
+      {"match_id": "20261227-阿森纳-vs-切尔西", "score": "2-1", "note": "主队控制了比赛"},
+      {"match_id": "20261227-利物浦-vs-曼城", "score": "1-1"}
+    ]
+  }'
+```
+
+`data.results` 返回每场的预测比分、实际比分和得分；`data.summary` 返回全部已开奖预测的方向命中率、对数损失及其对照值；`data.report` 是复盘报告，样本量足够时会列出偏差信号。已记录过的结果不会被覆盖，需要更正时传 `"force": true`。
+
 ## 预期验证结果
 
 ### DeepAgents
@@ -402,6 +476,19 @@ curl -X POST http://127.0.0.1:8000/api/v1/validate-skill \
 - `langgraph-skill` 用于展示 skill routing 的基本骨架
 - `langgraph-sql-skill` 会真实请求模型
 - SQL 请求应按需加载对应 skill，而不是预先加载全部领域说明
+
+### 比分预测接口
+
+- `match-prediction/predict` 返回的每场比赛都带有 `prediction` 和 `match_id`
+- 模型没有按格式输出时，对应比赛的 `status` 为 `missing` 或 `invalid`，并说明原因
+- `match-prediction/results` 写入比分后返回得分，重复提交同一场不会覆盖已有结果
+
+接口测试（模型调用使用替身，不访问网络）：
+
+```bash
+uv run python -m unittest skill_project/api/test_match_prediction_api.py
+uv run python -m unittest skills/match-score-prediction/scripts/test_matchpred.py
+```
 
 ### 自进化 skill
 

@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "competition": "葡超",
+  "stage": "联赛常规轮次（轮次未核实）",
+  "home": "里奥阿维",
+  "away": "本菲卡",
+  "confidence": "低",
+  "key_risk": "本菲卡在节日密集赛程中大幅轮换或欧战后保留主力，客队实际攻击力低于纸面，比赛落入 1-1 或 0-1 的窄幅结果",
+  "missing_data": [
+    "2026/27 赛季葡超实时积分榜与净胜球",
+    "两队伤停与停赛名单",
+    "两队预计首发与轮换幅度",
+    "两队最近 5 场各项赛事战绩与进失球",
+    "两队近年直接交锋记录",
+    "两队上一场到本场的休息天数与前后一周赛程",
+    "场地与气候条件",
+    "2026/27 赛季葡超主胜/平/客胜比例与场均进球",
+    "本菲卡欧战与联赛杯日程"
+  ],
+  "lessons_applied": [],
+  "kickoff": "2026-12-22",
+  "neutral": false,
+  "probabilities": {
+    "home": 18,
+    "draw": 25,
+    "away": 57
+  },
+  "scores": [
+    {
+      "score": "0-1",
+      "prob": 14.0
+    },
+    {
+      "score": "0-2",
+      "prob": 13.0
+    },
+    {
+      "score": "1-1",
+      "prob": 11.0
+    },
+    {
+      "score": "1-2",
+      "prob": 10.0
+    },
+    {
+      "score": "0-3",
+      "prob": 6.0
+    }
+  ],
+  "expected_goals": {
+    "home": 0.7,
+    "away": 1.6
+  },
+  "total_goals_band": "2-3",
+  "match_id": "20261222-里奥阿维-vs-本菲卡",
+  "skill_version": "0.1.1",
+  "predicted_at": "2026-12-21T19:40:24+08:00",
+  "result": null,
+  "report": "data/match-prediction/reports/20261221-194024-里奥阿维-vs-本菲卡.md"
+}

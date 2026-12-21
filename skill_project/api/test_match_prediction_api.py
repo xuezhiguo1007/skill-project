@@ -1,0 +1,185 @@
+"""比分预测两个接口的测试。模型调用用假实现替代，不访问网络。
+
+运行：python -m unittest skill_project/api/test_match_prediction_api.py
+"""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from skill_project.api.match_prediction_api import MatchPredictionAPI
+from skill_project.services import match_prediction_service as service
+
+MATCHES = [
+    {"home": "阿森纳", "away": "切尔西"},
+    {"home": "利物浦队", "away": "曼城"},
+    {"home": "拜仁", "away": "多特"},
+    {"home": "皇马", "away": "巴萨"},
+]
+
+
+def record(home: str, away: str, probs: tuple[int, int, int], **overrides) -> dict:
+    item = {
+        "competition": "英超",
+        "stage": "第17轮",
+        "home": home,
+        "away": away,
+        "probabilities": dict(zip(("home", "draw", "away"), probs)),
+        "scores": [{"score": "2-1", "prob": 13}, {"score": "1-1", "prob": 11}],
+        "expected_goals": {"home": 1.6, "away": 1.0},
+        "total_goals_band": "2-3",
+        "confidence": "中",
+        "key_risk": "轮换",
+    }
+    item.update(overrides)
+    return item
+
+
+class FakeRunner:
+    """按固定内容回复，模拟 DeepAgents 代理。"""
+
+    def __init__(self, records: list[dict] | None = None) -> None:
+        self.records = records if records is not None else [
+            record("阿森纳", "切尔西", (48, 27, 25)),  # 队名与输入一致
+            record("利物浦", "曼城", (40, 26, 34), kickoff="2026-12-27"),  # 输入写的是“利物浦队”
+            record("拜仁", "多特", (55, 22, 23), kickoff="下周六"),  # 开球时间无效，应改用今天
+            {"home": "皇马", "away": "巴萨", "probabilities": {"home": 60, "draw": 30, "away": 20}},  # 不合规
+        ]
+        self.calls: list[dict] = []
+
+    def __call__(self, prompt: str, model_name: str | None = None, scenario: str | None = None, config=None) -> dict:
+        self.calls.append({"prompt": prompt, "model_name": model_name})
+        return {"model": model_name or "fake", "prompt": prompt, "response": "## 报告\n\n```prediction-record\n"
+                + json.dumps(self.records, ensure_ascii=False) + "\n```"}
+
+
+class MatchPredictionAPITests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.records_dir = self.root / "records"
+        self.runner = FakeRunner()
+        self._old_reports = service.REPORTS_DIR
+        service.REPORTS_DIR = self.root / "reports"
+        app = FastAPI()
+        app.include_router(MatchPredictionAPI(self.records_dir, self.runner).router)
+        self.client = TestClient(app)
+
+    def tearDown(self) -> None:
+        service.REPORTS_DIR = self._old_reports
+        self._tmp.cleanup()
+
+    def predict(self, matches: list[dict] | None = None, **options) -> dict:
+        body = {"matches": matches or MATCHES, **options}
+        response = self.client.post("/api/v1/match-prediction/predict", json=body)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["data"]
+
+    def test_four_matches_return_scores(self) -> None:
+        data = self.predict()
+
+        self.assertIn("阿森纳 | 切尔西", self.runner.calls[0]["prompt"])
+        self.assertIn("皇马 | 巴萨", self.runner.calls[0]["prompt"])
+        self.assertEqual(len(data["predictions"]), 4)
+        self.assertIn("prediction-record", data["report"])
+
+        first, second, third, fourth = data["predictions"]
+        self.assertEqual(first["prediction"]["outcome"], "主胜")
+        self.assertEqual(first["prediction"]["probabilities"], {"home": 48, "draw": 27, "away": 25})
+        self.assertEqual(first["prediction"]["top_scores"][0], {"score": "2-1", "prob": 13})
+        self.assertEqual(first["status"], "saved")
+        self.assertTrue((self.root / first["report"]).exists())
+
+        self.assertEqual(second["status"], "saved")  # “利物浦队”对应上了“利物浦”
+        self.assertEqual(second["home"], "利物浦队")
+        self.assertEqual(third["status"], "saved")
+        self.assertTrue(third["match_id"].startswith("20"))  # 无效的开球时间被替换成了日期
+        self.assertEqual(fourth["status"], "invalid")
+        self.assertIn("合计为 110", fourth["message"])
+
+    def test_repeated_prediction_keeps_the_first_one(self) -> None:
+        first = self.predict()["predictions"][0]
+        client = self.client
+
+        same = self.predict()["predictions"][0]
+        self.assertEqual(same["status"], "unchanged")
+
+        self.runner.records = [record("阿森纳", "切尔西", (30, 30, 40))]
+        different = self.predict()["predictions"][0]
+        self.assertEqual(different["status"], "conflict")
+        self.assertEqual(different["prediction"]["probabilities"], {"home": 48, "draw": 27, "away": 25})
+
+        replaced = self.predict(force=True)["predictions"][0]
+        self.assertEqual(replaced["status"], "replaced")
+        self.assertEqual(replaced["prediction"]["probabilities"], {"home": 30, "draw": 30, "away": 40})
+
+        client.post("/api/v1/match-prediction/results", json={
+            "results": [{"match_id": first["match_id"], "score": "1-0"}]})
+        again = self.predict()["predictions"][0]
+        self.assertEqual(again["match_id"], first["match_id"])
+        self.assertEqual(again["status"], "locked")
+        self.assertEqual(again["prediction"]["probabilities"], {"home": 30, "draw": 30, "away": 40})
+
+    def test_without_save_nothing_is_stored(self) -> None:
+        data = self.predict(save=False)
+        self.assertEqual(data["predictions"][0]["status"], "ready")
+        self.assertFalse(self.records_dir.exists())
+
+    def test_input_validation(self) -> None:
+        for matches in ([], [{"home": "", "away": "乙"}], [{"home": "甲"}] * 11):
+            response = self.client.post("/api/v1/match-prediction/predict", json={"matches": matches})
+            self.assertEqual(response.status_code, 422, matches)
+
+    def test_model_failure_is_reported(self) -> None:
+        def boom(**kwargs):
+            raise RuntimeError("model unavailable")
+
+        app = FastAPI()
+        app.include_router(MatchPredictionAPI(self.records_dir, boom).router)
+        response = TestClient(app).post("/api/v1/match-prediction/predict", json={"matches": MATCHES[:1]})
+        self.assertEqual(response.json()["code"], 1)
+        self.assertIn("model unavailable", response.json()["message"])
+
+    def test_results_endpoint_scores_and_reports(self) -> None:
+        predictions = self.predict()["predictions"]
+        response = self.client.post("/api/v1/match-prediction/results", json={"results": [
+            {"match_id": predictions[0]["match_id"], "score": "2-1", "note": "主队控制了比赛"},
+            {"match_id": predictions[1]["match_id"], "score": "1-1"},
+            {"match_id": predictions[2]["match_id"].rsplit("-vs-", 1)[0], "score": "0-2"},
+            {"match_id": "20990101-不存在-vs-无人", "score": "1-0"},
+            {"match_id": predictions[0]["match_id"], "score": "胜"},
+        ]})
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()["data"]
+        hit, draw, wrong, missing, bad = data["results"]
+
+        self.assertEqual(hit["status"], "resolved")
+        self.assertTrue(hit["scoring"]["outcome_hit"])
+        self.assertTrue(hit["scoring"]["exact_hit"])
+        self.assertEqual(hit["predicted_score"], "2-1")
+        self.assertEqual(hit["actual_score"], "2-1")
+
+        self.assertFalse(draw["scoring"]["outcome_hit"])
+        self.assertEqual(wrong["status"], "resolved")
+        self.assertEqual(missing["status"], "not_found")
+        self.assertEqual(bad["status"], "invalid_score")
+
+        self.assertEqual(data["summary"]["resolved_matches"], 3)
+        self.assertAlmostEqual(data["summary"]["outcome_hit_rate"], 33.3, places=1)
+        self.assertEqual(data["summary"]["signals"], [])
+        self.assertIn("已开奖：3 场", data["report"])
+
+        repeat = self.client.post("/api/v1/match-prediction/results", json={
+            "results": [{"match_id": predictions[0]["match_id"], "score": "0-0"}]}).json()["data"]["results"][0]
+        self.assertEqual(repeat["status"], "unchanged")
+        self.assertEqual(repeat["actual_score"], "2-1")
+
+
+if __name__ == "__main__":
+    unittest.main()

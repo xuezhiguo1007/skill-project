@@ -147,3 +147,94 @@ class EvolutionSkillEvolveResult(BaseModel):
     matched: bool
     matched_score: float
     skill: EvolutionSkillItem
+
+
+class MatchInput(BaseModel):
+    home: str = Field(..., min_length=1, description="主队名称")
+    away: str = Field(..., min_length=1, description="客队名称")
+    competition: str | None = Field(default=None, description="赛事名称，不传时由模型查证")
+    stage: str | None = Field(default=None, description="阶段或轮次，不传时由模型查证")
+    kickoff: str | None = Field(default=None, description="开球时间，YYYY-MM-DD 或 ISO 时间")
+
+
+class MatchPredictReq(BaseModel):
+    matches: list[MatchInput] = Field(
+        ..., min_length=1, max_length=10, description="要预测的比赛，一次最多 10 场"
+    )
+    model: str | None = Field(default=None, description="Override the default model.")
+    save: bool = Field(default=True, description="是否保存预测记录，保存后才能回填比分和复盘")
+    force: bool = Field(default=False, description="已有未开奖的预测时，用本次预测替换它")
+
+
+class MatchPrediction(BaseModel):
+    outcome: str = Field(description="最可能的胜平负方向：主胜 / 平局 / 客胜")
+    probabilities: dict[str, int] = Field(description="主胜 / 平局 / 客胜概率，合计 100")
+    top_scores: list[dict] = Field(default_factory=list, description="比分及概率，按概率从高到低")
+    expected_goals: dict[str, float] = Field(default_factory=dict)
+    total_goals_band: str | None = None
+    confidence: str | None = Field(default=None, description="高 / 中 / 低")
+    key_risk: str | None = Field(default=None, description="最可能让预测失效的因素")
+
+
+class MatchPredictItem(BaseModel):
+    home: str | None = None
+    away: str | None = None
+    competition: str | None = None
+    stage: str | None = None
+    kickoff: str | None = None
+    match_id: str | None = Field(default=None, description="回填比分时使用的记录编号")
+    status: str = Field(
+        description=(
+            "saved 新保存；unchanged 与已有预测相同；locked 已开奖，返回当时的预测；"
+            "replaced 已替换旧预测；conflict 已有不同的未开奖预测，返回已保存的那份；"
+            "ready 未保存（save 为 false）；missing 没有生成预测记录；invalid 预测记录不合规"
+        )
+    )
+    message: str = ""
+    prediction: MatchPrediction | None = None
+    report: str | None = Field(default=None, description="完整分析报告的保存路径")
+
+
+class MatchPredictResult(BaseModel):
+    model: str
+    prompt: str
+    report: str = Field(description="模型输出的完整分析报告")
+    predictions: list[MatchPredictItem]
+
+
+class MatchResultInput(BaseModel):
+    match_id: str = Field(..., description="预测接口返回的 match_id，或它的前缀")
+    score: str = Field(..., description="90 分钟内的实际比分，如 2-1")
+    note: str | None = Field(default=None, description="赛后备注")
+    force: bool = Field(default=False, description="覆盖已记录的结果")
+
+
+class MatchResultReq(BaseModel):
+    results: list[MatchResultInput] = Field(..., min_length=1)
+
+
+class MatchResultItem(BaseModel):
+    match_id: str
+    status: str = Field(description="resolved / unchanged / not_found / ambiguous / invalid_score")
+    message: str = ""
+    home: str | None = None
+    away: str | None = None
+    predicted_score: str | None = None
+    actual_score: str | None = None
+    scoring: dict | None = Field(default=None, description="方向、比分是否命中，以及对数损失等指标")
+
+
+class MatchResultSummary(BaseModel):
+    resolved_matches: int
+    outcome_hit_rate: float = Field(description="方向命中率（%）")
+    mean_predicted_probability: float = Field(description="预测方向的平均概率（%）")
+    mean_log_loss: float = Field(description="越低越好")
+    baseline_log_loss: float = Field(description="固定概率 45/25/30 的对数损失，用作对照")
+    exact_score_rate: float = Field(description="首选比分命中率（%）")
+    signals: list[dict] = Field(default_factory=list, description="样本量足够且偏差明显的分组")
+
+
+class MatchResult(BaseModel):
+    results: list[MatchResultItem]
+    summary: MatchResultSummary | None = None
+    report: str | None = Field(default=None, description="复盘报告，含分段统计和偏差信号")
