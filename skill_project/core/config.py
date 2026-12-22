@@ -23,6 +23,14 @@ class Settings(BaseModel):
     default_model: str = Field(default="glm-5.1")
     openai_api_key: str = Field(default="")
     openai_base_url: str | None = Field(default="")
+    # 联网 agent：预测比分前用它检索赛前数据。没有配置密钥或 bot_id 时预测流程不联网。
+    # 密钥写在 config/<env>.toml 的 [web_agent] 中，也可以用环境变量 WEB_AGENT_API_KEY 覆盖。
+    web_agent_base_url: str = Field(
+        default="https://open.feedcoopapi.com/agent_api/agent/chat/completion"
+    )
+    web_agent_bot_id: str = Field(default="")
+    web_agent_service_name: str = Field(default="ask_echo")
+    web_agent_api_key: str = Field(default="")
 
 
 def resolve_env() -> str:
@@ -45,10 +53,14 @@ def load_settings() -> Settings:
 
     config_data = payload.get("app", {})
     llm_data = payload.get("llm", {})
+    web_agent_data = dict(payload.get("web_agent", {}))
+    if os.environ.get("WEB_AGENT_API_KEY"):
+        web_agent_data["api_key"] = os.environ["WEB_AGENT_API_KEY"]
     return Settings(
         env=env,
         **config_data,
         **llm_data,
+        **{f"web_agent_{key}": value for key, value in web_agent_data.items()},
     )
 
 

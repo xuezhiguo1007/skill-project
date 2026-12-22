@@ -5,8 +5,8 @@
   python skills/match-score-prediction/scripts/matchpred.py save --file 报告.md
   python skills/match-score-prediction/scripts/matchpred.py list [--pending]
   python skills/match-score-prediction/scripts/matchpred.py resolve <match_id> 2-1 --note "..."
-  python skills/match-score-prediction/scripts/matchpred.py report [--min-n 10]
-  python skills/match-score-prediction/scripts/matchpred.py pack [--min-n 10] [--out FILE]
+  python skills/match-score-prediction/scripts/matchpred.py report [--min-n 4]
+  python skills/match-score-prediction/scripts/matchpred.py pack [--min-n 4] [--out FILE]
 
 每场比赛一个 JSON 文件，保存在 data/match-prediction/records/。
 预测一经保存不可改写；开奖后由 resolve 写入实际比分和得分。
@@ -34,6 +34,8 @@ DEFAULT_RECORDS_DIR = Path(
 BASELINE = {"home": 45.0, "draw": 25.0, "away": 30.0}
 BANDS = ("0-1", "2-3", "4+")
 CONFIDENCES = ("高", "中", "低")
+# 判定偏差信号所需的最少场次：已开奖预测每满这么多场复盘一次。
+MIN_SAMPLE = 4
 OUTCOME_NAMES = {"home": "主胜", "draw": "平局", "away": "客胜"}
 
 
@@ -541,14 +543,14 @@ def detect_signals(cases: list[dict], min_n: int) -> list[dict]:
     return signals
 
 
-def _segment_table(cases: list[dict], key) -> list[str]:
+def _segment_table(cases: list[dict], key, min_n: int = MIN_SAMPLE) -> list[str]:
     groups: dict[str, list[dict]] = defaultdict(list)
     for case in cases:
         groups[key(case)].append(case)
     lines = ["| 分组 | 场次 | 方向命中率 | 平均预测概率 | 对数损失 | 首选比分命中 |", "|---|---|---|---|---|---|"]
     for name in sorted(groups, key=lambda item: -len(groups[item])):
         stats = summarize(groups[name])
-        flag = "" if stats["n"] >= 10 else "（样本少）"
+        flag = "" if stats["n"] >= min_n else "（样本少）"
         lines.append(
             f"| {name}{flag} | {stats['n']} | {stats['hit_rate']:.0f}% | {stats['mean_prob']:.0f}% | {stats['log_loss']:.3f} | {stats['exact_rate']:.0f}% |"
         )
@@ -678,9 +680,9 @@ def main(argv: list[str] | None = None) -> int:
     settle.add_argument("--force", action="store_true", help="覆盖已记录的结果")
 
     review = commands.add_parser("report", help="输出整体与分段统计、偏差信号")
-    review.add_argument("--min-n", type=int, default=10, help="判定偏差信号所需的最少场次（默认 10）")
+    review.add_argument("--min-n", type=int, default=MIN_SAMPLE, help=f"判定偏差信号所需的最少场次（默认 {MIN_SAMPLE}）")
     pack = commands.add_parser("pack", help="输出报告加逐场案例，供诊断使用")
-    pack.add_argument("--min-n", type=int, default=10, help="判定偏差信号所需的最少场次（默认 10）")
+    pack.add_argument("--min-n", type=int, default=MIN_SAMPLE, help=f"判定偏差信号所需的最少场次（默认 {MIN_SAMPLE}）")
     pack.add_argument("--out", type=Path, help="同时写入该文件")
 
     args = parser.parse_args(argv)

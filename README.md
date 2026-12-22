@@ -36,7 +36,6 @@
 - `skills/travel-itinerary`
 - `skills/travel-shopping`
 - `skills/skill-creator`
-- `skills/worldcup-prediction`
 - `skills/match-score-prediction`
 
 当前验证接口：
@@ -116,7 +115,7 @@
 1. 预测时按 skill 输出报告，报告末尾带有结构化的 `prediction-record`，由脚本保存到 `data/match-prediction/records/`
 2. 比赛结束后记录实际比分，脚本计算方向命中、比分命中、对数损失等指标
 3. 脚本生成复盘报告，标出样本量足够且偏差明显的分组（平局概率、热门球队信心、预期进球、置信度区分度等）
-4. 诊断流程和修改规则见 `skills/match-score-prediction/references/evolution-playbook.md`：不足 10 场已开奖预测时不修改 skill，修改需要用户确认，每次修改都升版本并写入变更记录
+4. 诊断流程和修改规则见 `skills/match-score-prediction/references/evolution-playbook.md`：已开奖预测每满 4 场复盘一次，不足 4 场时不修改 skill，修改需要用户确认，每次修改都升版本并写入变更记录
 
 命令行方式：
 
@@ -127,7 +126,17 @@ python skills/match-score-prediction/scripts/matchpred.py report
 python skills/match-score-prediction/scripts/matchpred.py pack
 ```
 
-HTTP 接口见下面的示例 7 和示例 8。
+HTTP 接口见下面的示例 8 和示例 9。
+
+### 5. 红楼梦景区行程编排
+
+`skill_project/hongloumeng_schedule/` 是一个独立于 skill 验证的示例模块，为廊坊红楼梦景区编排游览行程：
+
+- 剧目与场次管理，按客流预测排队时间
+- 记录用户身份和观演偏好
+- 结合排队时间、步行距离和偏好，生成个性化的行程顺序
+
+接口前缀为 `/hongloumeng`，说明见 `skill_project/hongloumeng_schedule/README.md`。
 
 ## 项目结构图
 
@@ -141,35 +150,47 @@ skill-project
 │   │   └── SKILL.md
 │   ├── skill-creator
 │   │   └── SKILL.md
-│   ├── worldcup-prediction
-│   │   └── SKILL.md
 │   └── match-score-prediction
 │       ├── SKILL.md
+│       ├── CHANGELOG.md
+│       ├── template.md
 │       ├── references
 │       │   ├── competitions.md
 │       │   ├── lessons.md
 │       │   └── evolution-playbook.md
 │       └── scripts
-│           └── matchpred.py
+│           ├── matchpred.py
+│           └── test_matchpred.py
 ├── data
 │   ├── travel
 │   │   ├── destination-guide.md
 │   │   └── shopping-guide.md
-│   └── worldcup
-│       └── reference-guide.md
+│   └── match-prediction
+│       ├── records
+│       └── reports
+├── generated_skills
+│   └── evolution
+│       └── skills
 └── skill_project
     ├── api
     │   ├── main.py
     │   ├── deep_agent_api.py
     │   ├── evolution_skill_api.py
     │   ├── langgraph_api.py
-    │   └── schemas.py
+    │   ├── match_prediction_api.py
+    │   ├── schemas.py
+    │   └── test_match_prediction_api.py
     ├── evolution-skill
     │   ├── README.md
     │   └── service.py
     ├── evolution_skill_loader.py
+    ├── hongloumeng_schedule
+    │   ├── api.py
+    │   ├── README.md
+    │   └── ...
     ├── services
-    │   └── skill_service.py
+    │   ├── skill_service.py
+    │   └── match_prediction_service.py
     ├── llm
     │   └── openai_client.py
     └── langgraph_skill
@@ -277,6 +298,20 @@ export APP_ENV=dev
 - `local`
 - `prod`
 
+### 配置联网 agent（可选）
+
+批量预测比分时，默认先由字节联网 agent 检索每场比赛的赛前数据（排名积分、伤停、近 5 场、交锋、赛程等，附数据日期和来源网址），模型再依据这些数据按 skill 分析。不配置时模型只依据已掌握的信息预测，并把无法核实的数据写进记录的 `missing_data`。
+
+在 `config/local.toml` 中填写（`config/*.toml` 设置了 skip-worktree，本地修改不会进入提交）：
+
+```toml
+[web_agent]
+bot_id = "你的 bot_id"
+api_key = "你的密钥"
+```
+
+也可以改用环境变量 `WEB_AGENT_API_KEY`，它的优先级高于配置文件，适合容器和 CI。`base_url` 和 `service_name` 的默认值分别是 `https://open.feedcoopapi.com/agent_api/agent/chat/completion` 和 `ask_echo`，需要时在 `[web_agent]` 中覆盖。
+
 ## 如何运行验证
 
 ### 方式一：启动 FastAPI
@@ -304,6 +339,7 @@ UV_CACHE_DIR=/tmp/uv-cache uv run python -m skill_project
 - `POST /api/v1/evolution-skills/evolve`
 - `POST /api/v1/langgraph-skill`
 - `POST /api/v1/langgraph-sql-skill`
+- `/hongloumeng/*`：红楼梦景区行程编排接口
 
 ### 方式二：使用 CLI 跑 DeepAgents 场景
 
@@ -325,7 +361,7 @@ UV_CACHE_DIR=/tmp/uv-cache uv run python main.py run --scenario itinerary
 UV_CACHE_DIR=/tmp/uv-cache uv run python main.py run --scenario shopping
 UV_CACHE_DIR=/tmp/uv-cache uv run python main.py run --scenario dual-skills
 UV_CACHE_DIR=/tmp/uv-cache uv run python main.py run --scenario skill-creator
-UV_CACHE_DIR=/tmp/uv-cache uv run python main.py run --scenario worldcup-prediction
+UV_CACHE_DIR=/tmp/uv-cache uv run python main.py run --scenario match-prediction
 ```
 
 覆盖默认 prompt：
@@ -397,13 +433,15 @@ curl -X POST http://127.0.0.1:8000/api/v1/evolution-skills/evolve \
 curl http://127.0.0.1:8000/api/v1/evolution-skills
 ```
 
-### 7. 验证世界杯比分预测 skill
+### 7. 验证足球比分预测 skill
+
+这个场景用的是假设的对阵，只验证代理能否命中 `match-score-prediction` skill，不会保存预测记录。
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/v1/run-scenario \
   -H "Content-Type: application/json" \
   -d '{
-    "scenario": "worldcup-prediction",
+    "scenario": "match-prediction",
     "model": "gpt-4.1-mini"
   }'
 ```
@@ -415,15 +453,15 @@ curl -X POST http://127.0.0.1:8000/api/v1/validate-skill \
   -H "Content-Type: application/json" \
   -d '{
     "model": "glm-5-no-think-fast",
-    "prompt": "请预测以下世界杯对阵的比分：巴西 vs 阿根廷、法国 vs 德国、英格兰 vs 西班牙。基于FIFA排名、历史战绩、球员状态进行分层概率分析，输出明确比分。"
+    "prompt": "请使用 match-score-prediction skill 预测以下对阵的比分：巴西 vs 阿根廷、法国 vs 德国、英格兰 vs 西班牙。逐场给出胜平负概率、比分概率和明确比分。"
   }'
 ```
 
-### 7. 批量预测比分
+### 8. 批量预测比分
 
 一次传入 1 到 10 场对阵，返回每场的概率、比分和完整报告。模型调用是同步的，耗时可达到分钟级。
 
-请求期间服务端控制台会输出每一步的进度：第几次调用模型、读取了哪些文件、最终报告的字数，以及每场比赛的记录是否保存成功。实测 4 场比赛约 40 秒，主要时间花在生成报告上。客户端的超时时间建议设置为 3 分钟以上。
+请求期间服务端控制台会输出每一步的进度：联网检索到几项数据、第几次调用模型、读取了哪些文件、最终报告的字数，以及每场比赛的记录是否保存成功。不联网时实测 4 场比赛约 40 秒，主要时间花在生成报告上。开启联网检索后实测 2 场比赛约 70 秒，其中联网检索约 16 秒；每场比赛会向联网 agent 发出 1 到 2 次请求（漏项补查一次）。客户端的超时时间建议设置为 3 分钟以上。
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/v1/match-prediction/predict \
@@ -444,10 +482,13 @@ curl -X POST http://127.0.0.1:8000/api/v1/match-prediction/predict \
 - `match_id`：回填实际比分时使用
 - `status`：`saved` 新保存；`unchanged` 与已有预测相同；`locked` 该场已开奖，返回的是当时的预测；`conflict` 已有另一份未开奖的预测，返回的是已保存的那份；`missing` 模型没有为这场生成预测记录；`invalid` 模型给出的概率等字段不合规
 - `report`：完整分析报告的保存路径；`data.report` 是模型输出的完整报告
+- `web_research`：这场比赛的联网检索情况。`status` 为 `ok` 时，`found` 是查到的项目数，`missing` 是没查到的项目名；`failed` 表示检索出错，`reason` 给出原因；`started` 表示比赛已经开球，这时不检索，避免赛后的信息被当成本场预测的依据
+
+在请求中传 `"web_research": false` 可以关闭联网检索，只依据模型已掌握的信息预测。检索出错或比赛已开球时，这场比赛照常预测，不受影响。
 
 同一场比赛重复调用不会覆盖已有预测。需要用新预测替换未开奖的旧预测时，在请求中传 `"force": true`。传 `"save": false` 时只返回预测，不保存记录。
 
-### 8. 回填实际比分并评估预测
+### 9. 回填实际比分并评估预测
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/v1/match-prediction/results \
@@ -469,7 +510,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/match-prediction/results \
 - `validate-skill` 能直接执行自定义 prompt
 - `run-scenario` 会读取服务端预置 prompt 再执行
 - 旅游相关场景应命中 `travel-itinerary` 或 `travel-shopping`
-- 世界杯比分预测场景应命中 `worldcup-prediction`
+- 比分预测场景应命中 `match-score-prediction`
 
 ### LangGraph
 
@@ -482,11 +523,14 @@ curl -X POST http://127.0.0.1:8000/api/v1/match-prediction/results \
 - `match-prediction/predict` 返回的每场比赛都带有 `prediction` 和 `match_id`
 - 模型没有按格式输出时，对应比赛的 `status` 为 `missing` 或 `invalid`，并说明原因
 - `match-prediction/results` 写入比分后返回得分，重复提交同一场不会覆盖已有结果
+- 配置了联网 agent 时，预测请求中每场比赛的 `web_research.status` 为 `ok`，报告中列出了用到的来源网址；没查到的项目写在预测记录的 `missing_data` 中
 
-接口测试（模型调用使用替身，不访问网络）：
+接口测试（模型调用和联网检索都使用替身，不访问网络）：
 
 ```bash
 uv run python -m unittest skill_project/api/test_match_prediction_api.py
+uv run python -m unittest skill_project/services/test_web_agent.py
+uv run python -m unittest skill_project/core/test_config.py
 uv run python -m unittest skills/match-score-prediction/scripts/test_matchpred.py
 ```
 
@@ -500,4 +544,6 @@ uv run python -m unittest skills/match-score-prediction/scripts/test_matchpred.p
 
 - 这个项目的重点是“验证 skill 调用方式”，不是做完整生产功能
 - `DeepAgents` 和 `LangGraph` 这两套实现是并行示例，便于横向比较
+- 比分预测只维护 `match-score-prediction` 一个 skill，不再按赛事单独建 skill；赛事差异写在它的 `references/competitions.md` 中
+- 早期按赛事编写的预测 skill、世界杯自进化脚本及其文档已从仓库移除，需要时从 git 历史查看（提交 `4f66279`、`7af9a6a`、`46210cd`）
 - 如果执行了 `uv sync`，`uv.lock` 可能变化

@@ -59,16 +59,34 @@ class FakeRunner:
                 + json.dumps(self.records, ensure_ascii=False) + "\n```"}
 
 
+class FakeResearcher:
+    """按固定的结果回复，模拟联网 agent 的赛前数据检索。"""
+
+    def __init__(self, status: str = "ok") -> None:
+        self.status = status
+        self.calls: list[dict] = []
+
+    def __call__(self, match: dict) -> dict:
+        self.calls.append(match)
+        if self.status != "ok":
+            return {"status": self.status, "items": {}, "note": "原因"}
+        found = {
+            "排名与积分": {"value": f"{match['home']} 积 23 分排第 9", "as_of": "2026-12-20", "sources": ["https://a.example/1"]},
+        }
+        return {"status": "ok", "items": found, "note": ""}
+
+
 class MatchPredictionAPITests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.records_dir = self.root / "records"
         self.runner = FakeRunner()
+        self.researcher = FakeResearcher()
         self._old_reports = service.REPORTS_DIR
         service.REPORTS_DIR = self.root / "reports"
         app = FastAPI()
-        app.include_router(MatchPredictionAPI(self.records_dir, self.runner).router)
+        app.include_router(MatchPredictionAPI(self.records_dir, self.runner, self.researcher).router)
         self.client = TestClient(app)
 
     def tearDown(self) -> None:
@@ -141,10 +159,50 @@ class MatchPredictionAPITests(unittest.TestCase):
             raise RuntimeError("model unavailable")
 
         app = FastAPI()
-        app.include_router(MatchPredictionAPI(self.records_dir, boom).router)
+        app.include_router(MatchPredictionAPI(self.records_dir, boom, self.researcher).router)
         response = TestClient(app).post("/api/v1/match-prediction/predict", json={"matches": MATCHES[:1]})
         self.assertEqual(response.json()["code"], 1)
         self.assertIn("model unavailable", response.json()["message"])
+
+    def test_web_research_feeds_the_prompt(self) -> None:
+        data = self.predict()
+
+        prompt = self.runner.calls[0]["prompt"]
+        self.assertEqual(len(self.researcher.calls), 4)  # 每场比赛检索一次
+        self.assertIn("阿森纳 积 23 分排第 9（数据日期 2026-12-20；来源：https://a.example/1）", prompt)
+        self.assertIn("伤停与轮换：未查到", prompt)  # 没查到的项目逐项列出
+
+        research = data["predictions"][0]["web_research"]
+        self.assertEqual(research["status"], "ok")
+        self.assertEqual(research["found"], 1)
+        self.assertIn("伤停与轮换", research["missing"])
+        self.assertTrue((self.root / data["predictions"][0]["report"]).exists())
+
+    def test_web_research_can_be_disabled(self) -> None:
+        data = self.predict(web_research=False)
+
+        self.assertEqual(self.researcher.calls, [])
+        self.assertNotIn("下面是联网 agent", self.runner.calls[0]["prompt"])
+        self.assertIsNone(data["predictions"][0]["web_research"])
+        self.assertEqual(data["predictions"][0]["status"], "saved")
+
+    def test_failed_research_does_not_block_prediction(self) -> None:
+        self.researcher.status = "failed"
+        data = self.predict()
+
+        prompt = self.runner.calls[0]["prompt"]
+        self.assertIn("### 阿森纳 vs 切尔西\n联网检索失败：原因。请基于你已掌握的信息分析这场比赛。\n", prompt)
+        self.assertEqual(data["predictions"][0]["status"], "saved")
+        self.assertEqual(data["predictions"][0]["web_research"], {"status": "failed", "reason": "原因"})
+
+    def test_started_match_gets_no_research_data(self) -> None:
+        self.researcher.status = "started"
+        data = self.predict()
+
+        prompt = self.runner.calls[0]["prompt"]
+        self.assertIn("### 阿森纳 vs 切尔西\n这场比赛已经开球，未检索赛前数据：原因。", prompt)
+        self.assertNotIn("未查到", prompt.split("### 阿森纳 vs 切尔西\n")[1].split("\n### ")[0])
+        self.assertEqual(data["predictions"][0]["web_research"]["status"], "started")
 
     def test_results_endpoint_scores_and_reports(self) -> None:
         predictions = self.predict()["predictions"]

@@ -164,6 +164,10 @@ class MatchPredictReq(BaseModel):
     model: str | None = Field(default=None, description="Override the default model.")
     save: bool = Field(default=True, description="是否保存预测记录，保存后才能回填比分和复盘")
     force: bool = Field(default=False, description="已有未开奖的预测时，用本次预测替换它")
+    web_research: bool = Field(
+        default=True,
+        description="是否先用联网 agent 检索每场比赛的赛前数据；关闭后模型只依据已掌握的信息预测",
+    )
 
 
 class MatchPrediction(BaseModel):
@@ -193,6 +197,13 @@ class MatchPredictItem(BaseModel):
     message: str = ""
     prediction: MatchPrediction | None = None
     report: str | None = Field(default=None, description="完整分析报告的保存路径")
+    web_research: dict | None = Field(
+        default=None,
+        description=(
+            "联网检索的情况：status 为 ok / failed / started（比赛已开球，未检索）；"
+            "ok 时 found 是查到的项目数，missing 是没查到的项目；未启用联网检索时为 null"
+        ),
+    )
 
 
 class MatchPredictResult(BaseModel):

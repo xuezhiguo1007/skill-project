@@ -55,6 +55,27 @@
   "match_id": "20261222-切尔西-vs-维拉",
   "skill_version": "0.1.1",
   "predicted_at": "2026-12-21T19:40:24+08:00",
-  "result": null,
+  "result": {
+    "home": 0,
+    "away": 2,
+    "scoring": {
+      "outcome": "away",
+      "predicted_outcome": "home",
+      "outcome_hit": false,
+      "outcome_prob": 44,
+      "log_loss": 1.204,
+      "brier": 0.7512,
+      "base_log_loss": 1.204,
+      "exact_hit": false,
+      "score_list_hit": false,
+      "total_goals": 2,
+      "total_goals_band": "2-3",
+      "total_goals_band_hit": true,
+      "expected_total_goals": 2.6,
+      "goals_error": -0.6
+    },
+    "note": "",
+    "resolved_at": "2026-12-22T11:22:01+08:00"
+  },
   "report": "data/match-prediction/reports/20261221-194024-里奥阿维-vs-本菲卡.md"
 }

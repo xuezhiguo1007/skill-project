@@ -55,6 +55,27 @@
   "match_id": "20261222-法马利康-vs-波尔图",
   "skill_version": "0.1.1",
   "predicted_at": "2026-12-21T19:40:24+08:00",
-  "result": null,
+  "result": {
+    "home": 3,
+    "away": 4,
+    "scoring": {
+      "outcome": "away",
+      "predicted_outcome": "away",
+      "outcome_hit": true,
+      "outcome_prob": 59,
+      "log_loss": 0.5276,
+      "brier": 0.2562,
+      "base_log_loss": 1.204,
+      "exact_hit": false,
+      "score_list_hit": false,
+      "total_goals": 7,
+      "total_goals_band": "4+",
+      "total_goals_band_hit": false,
+      "expected_total_goals": 2.3,
+      "goals_error": 4.7
+    },
+    "note": "",
+    "resolved_at": "2026-12-22T11:22:01+08:00"
+  },
   "report": "data/match-prediction/reports/20261221-194024-里奥阿维-vs-本菲卡.md"
 }

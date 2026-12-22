@@ -1,7 +1,7 @@
 ---
 name: "match-score-prediction"
 description: "当任务需要预测足球比赛比分、分析对阵胜负、给出胜平负概率时使用，适用于世界杯、欧洲杯、各国联赛、欧冠、欧联、欧协联等任何赛事的单场或多场预测。当用户要求根据已结束比赛的实际结果复盘预测偏差、沉淀经验、进化本 skill 时也使用。"
-version: "0.1.1"
+version: "0.1.2"
 ---
 
 # 足球比赛比分预测 Skill
@@ -94,6 +94,8 @@ python skills/match-score-prediction/scripts/matchpred.py save --file data/match
 
 1. 用 `resolve` 写入每场比赛的实际比分，赛后备注写明比分为何与预测不同
 2. 用 `report` 查看整体和分段统计，以及自动检测到的偏差信号
+已开奖预测每满 4 场复盘一次，统计范围是全部已开奖的预测。
+
 3. 用户要求改进 skill 时，用 `pack` 生成证据包，再按 `references/evolution-playbook.md` 诊断并提出修改。修改经用户确认后才写入文件
 
 ```bash
