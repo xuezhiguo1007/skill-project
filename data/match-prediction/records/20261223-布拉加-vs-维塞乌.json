@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "competition": "葡超",
+  "stage": "联赛第15轮（推定，官方赛程未确认）",
+  "home": "布拉加",
+  "away": "维塞乌",
+  "confidence": "中",
+  "key_risk": "布拉加四名后卫伤缺且只休4天，若控球打不开局面被维塞乌反击先得分，容易变成1-1甚至0-1",
+  "missing_data": [
+    "开球时间（表中标为“请确认”，未核实）",
+    "葡超本场具体轮次（两队已赛14轮，推定为第15轮，未由官方赛程确认）",
+    "维塞乌客场旅行距离、天气与场地条件",
+    "两队预计首发与轮换幅度（仅有伤停名单）",
+    "两队近年无正式直接交锋记录，历史交锋数据缺失",
+    "本赛季葡超整体主胜/平局/客胜比例与场均进球"
+  ],
+  "lessons_applied": [],
+  "kickoff": "2026-12-23",
+  "neutral": false,
+  "probabilities": {
+    "home": 50,
+    "draw": 27,
+    "away": 23
+  },
+  "scores": [
+    {
+      "score": "1-0",
+      "prob": 13.0
+    },
+    {
+      "score": "1-1",
+      "prob": 12.0
+    },
+    {
+      "score": "2-0",
+      "prob": 10.0
+    },
+    {
+      "score": "2-1",
+      "prob": 10.0
+    },
+    {
+      "score": "0-0",
+      "prob": 8.0
+    }
+  ],
+  "expected_goals": {
+    "home": 1.6,
+    "away": 0.9
+  },
+  "total_goals_band": "2-3",
+  "match_id": "20261223-布拉加-vs-维塞乌",
+  "skill_version": "0.1.2",
+  "predicted_at": "2026-12-22T16:18:01+08:00",
+  "result": null,
+  "report": "data/match-prediction/reports/20261222-161801-布拉加-vs-维塞乌.md"
+}

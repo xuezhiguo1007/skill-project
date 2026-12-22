@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "competition": "葡超",
+  "stage": "联赛第15轮（推定，官方赛程未确认）",
+  "home": "里斯本",
+  "away": "埃斯托里",
+  "confidence": "高",
+  "key_risk": "里斯本两名边路主力（阿劳霍停赛、努诺·桑托斯伤缺）同时缺阵且刚经历葡萄牙杯7-1大胜，若上半场攻不破埃斯托里低位防守，可能被拖成1-0甚至0-0",
+  "missing_data": [
+    "开球时间（表中标为“请确认”，未核实）",
+    "葡超本场具体轮次（里斯本已赛14场、埃斯托里13场，推定为第15轮，未由官方赛程确认）",
+    "埃斯托里客场旅行距离",
+    "两队预计首发与轮换幅度",
+    "里斯本下一场被记录为2027-01-17，间隔异常，未核实是否赛程数据缺失",
+    "本赛季葡超整体主胜/平局/客胜比例与场均进球"
+  ],
+  "lessons_applied": [],
+  "kickoff": "2026-12-23",
+  "neutral": false,
+  "probabilities": {
+    "home": 70,
+    "draw": 18,
+    "away": 12
+  },
+  "scores": [
+    {
+      "score": "2-0",
+      "prob": 15.0
+    },
+    {
+      "score": "1-0",
+      "prob": 13.0
+    },
+    {
+      "score": "3-0",
+      "prob": 11.0
+    },
+    {
+      "score": "2-1",
+      "prob": 9.0
+    },
+    {
+      "score": "3-1",
+      "prob": 7.0
+    }
+  ],
+  "expected_goals": {
+    "home": 2.3,
+    "away": 0.6
+  },
+  "total_goals_band": "2-3",
+  "match_id": "20261223-里斯本-vs-埃斯托里",
+  "skill_version": "0.1.2",
+  "predicted_at": "2026-12-22T16:18:01+08:00",
+  "result": null,
+  "report": "data/match-prediction/reports/20261222-161801-布拉加-vs-维塞乌.md"
+}
