@@ -37,6 +37,7 @@ CONFIDENCES = ("高", "中", "低")
 # 判定偏差信号所需的最少场次：已开奖预测每满这么多场复盘一次。
 MIN_SAMPLE = 4
 OUTCOME_NAMES = {"home": "主胜", "draw": "平局", "away": "客胜"}
+MODEL_HEADER = re.compile(r"<!--\s*model:\s*(.+?)\s*-->")
 
 
 # ---------------------------------------------------------------- 基础工具
@@ -286,13 +287,25 @@ def prepare_records(text: str) -> list[dict]:
     return outcomes
 
 
+def report_model(text: str) -> str | None:
+    """取出报告开头的 <!-- model: 名称 -->。接口保存的报告在第一行写明实际使用的模型。"""
+    match = MODEL_HEADER.match(text.lstrip())
+    return match.group(1).strip() if match else None
+
+
 def store_records(
-    outcomes: list[dict], records_dir: Path, force: bool = False, report: Path | None = None
+    outcomes: list[dict],
+    records_dir: Path,
+    force: bool = False,
+    report: Path | None = None,
+    model: str | None = None,
 ) -> list[dict]:
     """写入已校验的记录，并把 status 更新为处理结果。
 
     saved：新保存；unchanged：已有相同预测；locked：已有已开奖的记录，保持不动；
     replaced：替换了未开奖的旧预测；conflict：已有不同的未开奖预测，且未允许覆盖。
+
+    model 是实际生成这份预测的模型，写进记录的 model 字段，复盘报告按它分组统计。
     """
     if any(outcome["status"] == "ready" for outcome in outcomes):
         records_dir.mkdir(parents=True, exist_ok=True)
@@ -311,6 +324,8 @@ def store_records(
         )
         if report is not None:
             record["report"] = _display_path(report)
+        if model:
+            record["model"] = str(model)
         path = records_dir / f"{match_id}.json"
         outcome.update(path=path, match_id=match_id)
 
@@ -333,7 +348,7 @@ def store_records(
 
 
 def save_records(text: str, records_dir: Path, force: bool = False, report: Path | None = None) -> int:
-    outcomes = store_records(prepare_records(text), records_dir, force, report)
+    outcomes = store_records(prepare_records(text), records_dir, force, report, model=report_model(text))
     for outcome in outcomes:
         _print_outcome(outcome)
     return 1 if any(outcome["status"] in ("invalid", "conflict") for outcome in outcomes) else 0
@@ -491,6 +506,7 @@ SEGMENTS = (
     ("按赛事", lambda case: case.get("competition") or "未填写"),
     ("按阶段类型", lambda case: stage_kind(case.get("stage") or "")),
     ("按 skill 版本", lambda case: case.get("skill_version") or "unknown"),
+    ("按模型", lambda case: case.get("model") or "未记录"),
 )
 
 def detect_signals(cases: list[dict], min_n: int) -> list[dict]:

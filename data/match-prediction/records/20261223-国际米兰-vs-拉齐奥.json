@@ -54,6 +54,27 @@
   "match_id": "20261223-国际米兰-vs-拉齐奥",
   "skill_version": "0.1.2",
   "predicted_at": "2026-12-22T16:18:01+08:00",
-  "result": null,
+  "result": {
+    "home": 1,
+    "away": 2,
+    "scoring": {
+      "outcome": "away",
+      "predicted_outcome": "home",
+      "outcome_hit": false,
+      "outcome_prob": 39,
+      "log_loss": 1.1394,
+      "brier": 0.6986,
+      "base_log_loss": 1.204,
+      "exact_hit": false,
+      "score_list_hit": true,
+      "total_goals": 3,
+      "total_goals_band": "2-3",
+      "total_goals_band_hit": true,
+      "expected_total_goals": 2.7,
+      "goals_error": 0.3
+    },
+    "note": "",
+    "resolved_at": "2026-12-23T17:08:00+08:00"
+  },
   "report": "data/match-prediction/reports/20261222-161801-布拉加-vs-维塞乌.md"
 }

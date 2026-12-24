@@ -5,7 +5,14 @@ from typing import Generic, TypeVar
 
 from pydantic import BaseModel, Field
 
+from skill_project.services import match_evolution_service as evolution
 from skill_project.services.skill_service import SCENARIOS
+
+# 比分预测自进化接口使用的修改类型和复盘门槛，与复盘流程保持同一份定义。
+Change = evolution.Change
+DiagnosisItem = evolution.DiagnosisItem
+MAX_CHANGES = evolution.MAX_CHANGES
+MIN_SAMPLE = evolution.matchpred.MIN_SAMPLE
 
 T = TypeVar("T")
 
@@ -249,3 +256,42 @@ class MatchResult(BaseModel):
     results: list[MatchResultItem]
     summary: MatchResultSummary | None = None
     report: str | None = Field(default=None, description="复盘报告，含分段统计和偏差信号")
+
+
+class MatchEvolveItem(BaseModel):
+    change: Change | None = Field(default=None, description="修改的内容；格式不合规时为 null")
+    status: str = Field(description="valid 可以写入；invalid 没有通过校验，原因见 message")
+    message: str = ""
+    lesson_id: str | None = Field(default=None, description="新增或修订的经验编号")
+    summary: str = Field(default="", description="写入变更记录的说明")
+
+
+class MatchEvolveReq(BaseModel):
+    apply: bool = Field(default=False, description="false 时只返回诊断和修改建议；true 时把修改写入 skill")
+    changes: list[Change] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_CHANGES,
+        description="确认后的修改，把诊断结果里的 changes 原样传回；省略时由模型诊断生成",
+    )
+    min_n: int = Field(
+        default=MIN_SAMPLE,
+        ge=1,
+        description="判定偏差信号和触发复盘所需的已开奖场次；两次写入之间也要新增这么多场",
+    )
+    model: str | None = Field(default=None, description="诊断时使用的模型，省略时用默认模型")
+
+
+class MatchEvolveResult(BaseModel):
+    model: str | None = Field(default=None, description="诊断时使用的模型；写入调用方确认的修改时为 null")
+    resolved_matches: int = Field(description="已开奖的预测场次")
+    signals: list[dict] = Field(default_factory=list, description="证据包中的偏差信号")
+    pack: str = Field(description="诊断证据包：复盘报告、各信号的案例表和全部已开奖案例")
+    conclusion: str = Field(description="模型的一句话结论")
+    diagnosis: list[DiagnosisItem] = Field(default_factory=list, description="模型对每个偏差信号的判断")
+    changes: list[MatchEvolveItem] = Field(default_factory=list, description="修改建议及其校验结果")
+    previous_version: str = Field(description="诊断前的 skill 版本")
+    version: str = Field(description="写入后的 skill 版本；没有写入时与 previous_version 相同")
+    applied: bool = Field(description="是否已经写入 skill")
+    changelog: str | None = Field(default=None, description="写入变更记录的条目")
+    message: str = Field(description="这次处理结果的说明")

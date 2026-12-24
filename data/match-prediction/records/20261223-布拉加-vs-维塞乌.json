@@ -52,6 +52,27 @@
   "match_id": "20261223-布拉加-vs-维塞乌",
   "skill_version": "0.1.2",
   "predicted_at": "2026-12-22T16:18:01+08:00",
-  "result": null,
+  "result": {
+    "home": 3,
+    "away": 2,
+    "scoring": {
+      "outcome": "home",
+      "predicted_outcome": "home",
+      "outcome_hit": true,
+      "outcome_prob": 50,
+      "log_loss": 0.6931,
+      "brier": 0.3758,
+      "base_log_loss": 0.7985,
+      "exact_hit": false,
+      "score_list_hit": false,
+      "total_goals": 5,
+      "total_goals_band": "4+",
+      "total_goals_band_hit": false,
+      "expected_total_goals": 2.5,
+      "goals_error": 2.5
+    },
+    "note": "",
+    "resolved_at": "2026-12-23T17:08:00+08:00"
+  },
   "report": "data/match-prediction/reports/20261222-161801-布拉加-vs-维塞乌.md"
 }

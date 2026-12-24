@@ -178,6 +178,33 @@ class MatchPredictionAPITests(unittest.TestCase):
         self.assertIn("伤停与轮换", research["missing"])
         self.assertTrue((self.root / data["predictions"][0]["report"]).exists())
 
+    def test_records_store_the_model_actually_used(self) -> None:
+        data = self.predict(model="模型甲")
+        item = data["predictions"][0]
+        saved = json.loads((self.records_dir / f"{item['match_id']}.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["model"], "模型甲")
+        self.assertIn("<!-- model: 模型甲 -->", (self.root / item["report"]).read_text(encoding="utf-8")[:40])
+
+    def test_research_asks_for_league_baseline(self) -> None:
+        class FakeWebAgent:
+            def __init__(self) -> None:
+                self.prompts: list[str] = []
+
+            def ask(self, content: str) -> str:
+                self.prompts.append(content)
+                return json.dumps({"match_started": False, "items": {
+                    "联赛基准数据": {"value": "主胜 45%、平局 25%、客胜 30%，场均 2.6 球",
+                                   "as_of": "2026-12-20", "sources": ["https://a.example/league"]},
+                }}, ensure_ascii=False)
+
+        client = FakeWebAgent()
+        facts = service.research_match({"home": "甲", "away": "乙", "competition": "英超"}, client)
+
+        self.assertIn("联赛基准数据", client.prompts[0])  # 第一轮问全部项目
+        self.assertNotIn("联赛基准数据", client.prompts[1])  # 第二轮只补查没查到的项目
+        self.assertEqual(facts["status"], "ok")
+        self.assertEqual(list(facts["items"]), ["联赛基准数据"])
+
     def test_web_research_can_be_disabled(self) -> None:
         data = self.predict(web_research=False)
 

@@ -36,6 +36,8 @@ MAX_RESEARCH_WORKERS = 5
 # 联网 agent 把查不到的项目写成以这些词开头的短句。以这些词开头的长句通常是“某部分未查到，其余是……”的部分结果，不算缺失。
 MISSING_MARKERS = ("未查到", "未找到", "暂未", "没有查到", "无相关")
 # skill 第二步要求逐项搜索的赛前数据。键是项目名，也是联网 agent 返回的 JSON 里 items 的键。
+# 最后一项不在第二步的清单里：它来自 references/competitions.md 的“国内联赛”第 6 条和 lessons.md 的 L-001，
+# 是确定预期进球的起点。杯赛、欧战和国家队比赛没有所属联赛时，查两队各自所在联赛的数据。
 RESEARCH_ITEMS = {
     "排名与积分": "两队本赛季的联赛排名、积分和净胜球；欧战查欧战系数，国家队比赛查世界排名",
     "所在联赛水平": "两队所在联赛的整体水平",
@@ -46,6 +48,7 @@ RESEARCH_ITEMS = {
     "主客场与旅途": "本场比赛的主客场、客队的旅行距离、天气和场地条件",
     "比赛意义": "本场比赛对双方的意义（争冠、欧战资格、保级、已锁定名次等）",
     "战术风格": "两队的战术风格，以及两种风格之间的克制关系",
+    "联赛基准数据": "本场所属联赛本赛季的主胜、平局、客胜比例和场均进球；非联赛比赛写两队各自所在联赛的数据",
 }
 
 Runner = Callable[..., dict[str, Any]]
@@ -80,7 +83,8 @@ def build_prompt(matches: list[dict], research: list[dict] | None = None) -> str
     if has_research:
         text += (
             "赛前数据\n\n"
-            "下面是联网 agent 刚刚检索到的赛前数据，对应 skill 第二步要求的各项信息，每项标注了数据日期和来源。\n"
+            "下面是联网 agent 刚刚检索到的赛前数据，对应 skill 第二步要求的信息和联赛基准数据，"
+            "每项标注了数据日期和来源。\n"
             "- 以这些数据为依据，不要用记忆中的排名、阵容替代它们。数据日期过早，"
             "或者不是这个赛季、这场比赛的，不要采用，并写进记录的 missing_data。\n"
             "- 标为“未查到”的项目，用你已掌握的信息补充分析，并逐项写进 missing_data；"
@@ -335,7 +339,7 @@ def predict_matches(
     raws = matchpred.extract_records(response)
     outcomes = _prepare(raws, matches)
     if save:
-        matchpred.store_records(outcomes, records_dir, force=force, report=report_path)
+        matchpred.store_records(outcomes, records_dir, force=force, report=report_path, model=model)
     for outcome in outcomes:
         detail = "；".join(outcome["errors"])[:200] if outcome["errors"] else "记录格式合规"
         logger.info("[predict] 检查记录 %s：%s", outcome["label"], detail)

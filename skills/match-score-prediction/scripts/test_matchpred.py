@@ -131,7 +131,8 @@ class CommandLineTests(unittest.TestCase):
         self.records_dir = Path(self._tmp.name) / "records"
         self.report = Path(self._tmp.name) / "report.md"
         self.report.write_text(
-            "```prediction-record\n" + json.dumps([prediction("甲队", "乙队", (45, 27, 28))], ensure_ascii=False) + "\n```",
+            "<!-- model: 测试模型 -->\n\n```prediction-record\n"
+            + json.dumps([prediction("甲队", "乙队", (45, 27, 28))], ensure_ascii=False) + "\n```",
             encoding="utf-8",
         )
 
@@ -150,6 +151,7 @@ class CommandLineTests(unittest.TestCase):
         match_id = "20261221-甲队-vs-乙队"
         saved = json.loads((self.records_dir / f"{match_id}.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["skill_version"], matchpred.skill_version())
+        self.assertEqual(saved["model"], "测试模型")  # 取自报告开头的 model 注释
         self.assertIsNone(saved["result"])
 
         code, out = self.run_cli("save", "--file", str(self.report))
@@ -178,11 +180,29 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("已开奖：1 场", out)
         self.assertIn("首选比分命中率 | 100%", out)
         self.assertIn("未检测到明显偏差", out)
+        self.assertIn("### 按模型", out)
+        self.assertIn("| 测试模型（样本少） |", out)
 
         code, out = self.run_cli("pack")
         self.assertEqual(code, 0, out)
         self.assertIn("全部已开奖案例", out)
         self.assertIn("主队门将多次扑救", out)
+
+    def test_model_argument_wins_over_report_header(self) -> None:
+        outcomes = matchpred.prepare_records(self.report.read_text(encoding="utf-8"))
+        matchpred.store_records(outcomes, self.records_dir, model="接口实际使用的模型")
+        saved = json.loads((self.records_dir / "20261221-甲队-vs-乙队.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["model"], "接口实际使用的模型")
+
+    def test_record_without_model_is_grouped_as_unrecorded(self) -> None:
+        self.report.write_text("```prediction-record\n" + json.dumps(
+            [prediction("甲队", "乙队", (45, 27, 28))], ensure_ascii=False) + "\n```", encoding="utf-8")
+        code, out = self.run_cli("save", "--file", str(self.report))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("model", json.loads((self.records_dir / "20261221-甲队-vs-乙队.json").read_text(encoding="utf-8")))
+        self.run_cli("resolve", "20261221-甲队", "1-0")
+        _, out = self.run_cli("report")
+        self.assertIn("| 未记录（样本少） |", out)
 
     def test_invalid_record_is_not_saved(self) -> None:
         bad = prediction("甲队", "乙队", (45, 30, 30))

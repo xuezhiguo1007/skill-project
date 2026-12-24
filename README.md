@@ -114,7 +114,7 @@
 
 1. 预测时按 skill 输出报告，报告末尾带有结构化的 `prediction-record`，由脚本保存到 `data/match-prediction/records/`
 2. 比赛结束后记录实际比分，脚本计算方向命中、比分命中、对数损失等指标
-3. 脚本生成复盘报告，标出样本量足够且偏差明显的分组（平局概率、热门球队信心、预期进球、置信度区分度等）
+3. 脚本生成复盘报告，标出样本量足够且偏差明显的分组（平局概率、热门球队信心、预期进球、置信度区分度等），并按 skill 版本和预测模型分组统计；预测记录的 `model` 字段是实际生成该预测的模型，用接口预测时由服务端写入，用命令行保存时取报告开头的 `<!-- model: ... -->`
 4. 诊断流程和修改规则见 `skills/match-score-prediction/references/evolution-playbook.md`：已开奖预测每满 4 场复盘一次，不足 4 场时不修改 skill，修改需要用户确认，每次修改都升版本并写入变更记录
 
 命令行方式：
@@ -179,6 +179,7 @@ skill-project
     │   ├── langgraph_api.py
     │   ├── match_prediction_api.py
     │   ├── schemas.py
+    │   ├── test_match_evolution_api.py
     │   └── test_match_prediction_api.py
     ├── evolution-skill
     │   ├── README.md
@@ -190,7 +191,8 @@ skill-project
     │   └── ...
     ├── services
     │   ├── skill_service.py
-    │   └── match_prediction_service.py
+    │   ├── match_prediction_service.py
+    │   └── match_evolution_service.py
     ├── llm
     │   └── openai_client.py
     └── langgraph_skill
@@ -300,7 +302,7 @@ export APP_ENV=dev
 
 ### 配置联网 agent（可选）
 
-批量预测比分时，默认先由字节联网 agent 检索每场比赛的赛前数据（排名积分、伤停、近 5 场、交锋、赛程等，附数据日期和来源网址），模型再依据这些数据按 skill 分析。不配置时模型只依据已掌握的信息预测，并把无法核实的数据写进记录的 `missing_data`。
+批量预测比分时，默认先由字节联网 agent 检索每场比赛的赛前数据（排名积分、伤停、近 5 场、交锋、赛程等，以及所属联赛本赛季的胜平负比例和场均进球，附数据日期和来源网址），模型再依据这些数据按 skill 分析。不配置时模型只依据已掌握的信息预测，并把无法核实的数据写进记录的 `missing_data`。
 
 在 `config/local.toml` 中填写（`config/*.toml` 设置了 skip-worktree，本地修改不会进入提交）：
 
@@ -335,6 +337,7 @@ UV_CACHE_DIR=/tmp/uv-cache uv run python -m skill_project
 - `POST /api/v1/run-scenario`
 - `POST /api/v1/match-prediction/predict`
 - `POST /api/v1/match-prediction/results`
+- `POST /api/v1/match-prediction/evolve`
 - `GET /api/v1/evolution-skills`
 - `POST /api/v1/evolution-skills/evolve`
 - `POST /api/v1/langgraph-skill`
@@ -503,6 +506,57 @@ curl -X POST http://127.0.0.1:8000/api/v1/match-prediction/results \
 
 `data.results` 返回每场的预测比分、实际比分和得分；`data.summary` 返回全部已开奖预测的方向命中率、对数损失及其对照值；`data.report` 是复盘报告，样本量足够时会列出偏差信号。已记录过的结果不会被覆盖，需要更正时传 `"force": true`。
 
+### 复盘并改进预测 skill
+
+`POST /api/v1/match-prediction/evolve` 从已开奖预测与实际结果的偏差中诊断问题，由模型提出对 `match-score-prediction` 的修改，吸取此前预测踩过的坑。诊断过程对应 `skills/match-score-prediction/references/evolution-playbook.md` 的第 3 到 7 步。
+
+```bash
+# 只诊断：返回证据包、诊断和修改建议，不改动任何文件
+curl -X POST http://127.0.0.1:8000/api/v1/match-prediction/evolve \
+  -H "Content-Type: application/json" -d '{}'
+
+# 诊断后直接写入 skill
+curl -X POST http://127.0.0.1:8000/api/v1/match-prediction/evolve \
+  -H "Content-Type: application/json" -d '{"apply": true}'
+
+# 写入确认过的修改：把诊断结果里的 changes 原样或修改后传回，这一步不再调用模型
+curl -X POST http://127.0.0.1:8000/api/v1/match-prediction/evolve \
+  -H "Content-Type: application/json" \
+  -d '{"apply": true, "changes": [{"kind": "lesson_add", "title": "经验的标题", "status": "生效", "evidence": "S4：平均预期总进球 2.5，实际 4.4（n=8）", "rule": "预测时具体要做什么", "scope": "全部赛事", "expected_effect": "总进球误差"}]}'
+```
+
+请求字段：
+
+- `apply`：默认 `false`，只返回诊断和修改建议；`true` 时写入 skill
+- `changes`：确认后的修改，最多 2 处。省略时由模型诊断生成；传入时 `apply` 必须为 `true`
+- `min_n`：判定偏差信号和触发复盘所需的已开奖场次，默认 4
+- `model`：诊断时使用的模型，省略时用默认模型
+
+`data` 中的字段：
+
+- `signals`、`pack`：偏差信号和诊断证据包（复盘报告、各信号的案例表、全部已开奖案例）
+- `diagnosis`、`conclusion`：模型对每个偏差信号的判断和一句话结论
+- `changes`：每处修改的内容和校验结果，`status` 为 `valid` 或 `invalid`，没有通过校验的原因写在 `message` 中
+- `applied`、`version`、`previous_version`、`changelog`：是否已写入、写入前后的 skill 版本和写入变更记录的条目
+- `message`：这次处理结果的说明
+
+修改的类型：
+
+| `kind` | 作用 | 版本号 |
+|---|---|---|
+| `lesson_add` | 在 `references/lessons.md` 新增一条经验 | 末位加 1 |
+| `lesson_revise` | 整条替换已有的经验，可用于改为“复核中”或“已撤销” | 末位加 1 |
+| `competition_add` | 在 `references/competitions.md` 新增一个赛事条目 | 末位加 1 |
+| `text_edit` | 精确替换 `SKILL.md`、`template.md` 或 `references/competitions.md` 中的一段文字 | 中间位加 1 |
+
+写入时会同时更新 `SKILL.md` 的版本号和 `CHANGELOG.md`。任何一处修改没有通过校验，整个请求都不会写入文件。下面的情况不会修改 skill：
+
+- 已开奖场次少于 `min_n`，或者没有检测到偏差信号：不调用模型
+- 距上次通过本接口写入时，新增的已开奖场次少于 `min_n`：按“每满 4 场复盘一次”的规则拒绝写入，只查看诊断建议不受影响
+- `text_edit` 的原文在文件中找不到、出现多次，或者要改版本号
+
+每次诊断调用一次模型，耗时可达到分钟级。
+
 ## 预期验证结果
 
 ### DeepAgents
@@ -524,11 +578,14 @@ curl -X POST http://127.0.0.1:8000/api/v1/match-prediction/results \
 - 模型没有按格式输出时，对应比赛的 `status` 为 `missing` 或 `invalid`，并说明原因
 - `match-prediction/results` 写入比分后返回得分，重复提交同一场不会覆盖已有结果
 - 配置了联网 agent 时，预测请求中每场比赛的 `web_research.status` 为 `ok`，报告中列出了用到的来源网址；没查到的项目写在预测记录的 `missing_data` 中
+- `match-prediction/evolve` 默认只返回诊断和修改建议，skill 文件保持不变；`apply` 为 `true` 时才写入，并同时升级版本号和更新变更记录
+- 已开奖场次不足、没有偏差信号，或距上次写入新增的场次不足时，`match-prediction/evolve` 不修改 skill，原因写在 `message` 中
 
 接口测试（模型调用和联网检索都使用替身，不访问网络）：
 
 ```bash
 uv run python -m unittest skill_project/api/test_match_prediction_api.py
+uv run python -m unittest skill_project/api/test_match_evolution_api.py
 uv run python -m unittest skill_project/services/test_web_agent.py
 uv run python -m unittest skill_project/core/test_config.py
 uv run python -m unittest skills/match-score-prediction/scripts/test_matchpred.py
