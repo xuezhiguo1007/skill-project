@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "competition": "英格兰足球超级联赛",
+  "stage": "英超第17轮",
+  "home": "埃弗顿",
+  "away": "桑德兰",
+  "confidence": "中",
+  "key_risk": "埃弗顿主力中卫缺阵，桑德兰近两场都进 2 球，客队先进球时可能打成 1-1 或 2-1",
+  "missing_data": [
+    "预计首发与轮换幅度（两队）",
+    "桑德兰旅行距离",
+    "近5场进失球在不同来源中数字不一致",
+    "具体开球时间（来源不一致）"
+  ],
+  "lessons_applied": [
+    "L-001"
+  ],
+  "kickoff": "2026-12-26",
+  "neutral": false,
+  "probabilities": {
+    "home": 50,
+    "draw": 27,
+    "away": 23
+  },
+  "scores": [
+    {
+      "score": "1-0",
+      "prob": 13.8
+    },
+    {
+      "score": "1-1",
+      "prob": 12.4
+    },
+    {
+      "score": "2-0",
+      "prob": 10.0
+    },
+    {
+      "score": "0-0",
+      "prob": 9.5
+    },
+    {
+      "score": "2-1",
+      "prob": 9.0
+    }
+  ],
+  "expected_goals": {
+    "home": 1.45,
+    "away": 0.9
+  },
+  "total_goals_band": "2-3",
+  "match_id": "20261226-埃弗顿-vs-桑德兰",
+  "skill_version": "0.2.0",
+  "predicted_at": "2026-12-25T11:57:03+08:00",
+  "result": null,
+  "report": "data/match-prediction/reports/20261225-维拉-vs-利兹联.md",
+  "model": "deepseek-v4-1-flash-261017",
+  "score_model": "poisson-v1"
+}

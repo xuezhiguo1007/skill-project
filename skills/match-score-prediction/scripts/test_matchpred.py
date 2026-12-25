@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import sys
 import tempfile
 import unittest
@@ -23,6 +24,7 @@ def prediction(home: str, away: str, probs: tuple[float, float, float], **overri
         "home": home,
         "away": away,
         "neutral": False,
+        # 胜平负概率、比分和总进球区间在保存时由预期进球计算；这里手写的值模拟报告里填写的同名字段。
         "probabilities": dict(zip(matchpred.OUTCOME_NAMES, probs)),
         "scores": [{"score": "1-0", "prob": 12}, {"score": "1-1", "prob": 11}, {"score": "2-1", "prob": 9}],
         "expected_goals": {"home": 1.5, "away": 0.9},
@@ -48,26 +50,73 @@ class RecordTests(unittest.TestCase):
 
     def test_accepts_lenient_formats(self) -> None:
         record, errors = matchpred.validate(
+            prediction("甲队", "乙队", (46, 27, 27), expected_goals={"home": "1.6", "away": "1.2%"}, kickoff="2026-12-21")
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(record["expected_goals"], {"home": 1.6, "away": 1.2})
+
+    def test_rejects_invalid_input(self) -> None:
+        record = prediction("甲队", "甲队", (45, 30, 30), expected_goals={"home": 1.5, "away": -1}, kickoff="下周六")
+        _, errors = matchpred.validate(record)
+        joined = "\n".join(errors)
+        for expected in ("home 与 away", "kickoff", "expected_goals"):
+            self.assertIn(expected, joined)
+
+    def test_rejects_missing_or_zero_expected_goals(self) -> None:
+        for goals in (None, {"home": 1.5}, {"home": 0, "away": 0.0}, {"home": "高", "away": 1.0}, "1.5 比 1.0"):
+            _, errors = matchpred.validate(prediction("甲队", "乙队", (45, 27, 28), expected_goals=goals))
+            self.assertTrue(any(error.startswith("expected_goals") for error in errors), goals)
+
+    def test_probabilities_and_scores_come_from_expected_goals(self) -> None:
+        # 报告里手写的概率合计不是 100、比分乱序，都不采用：三项结果一律由预期进球计算。
+        record, errors = matchpred.validate(
             prediction(
-                "甲队", "乙队", (46.2, 27.3, 27.3),
-                scores=[{"score": "2:1", "prob": 12}, {"score": "1 – 1", "prob": 12}],
-                total_goals_band="4个及以上", kickoff="2026-12-21",
+                "甲队", "乙队", (70, 30, 30),
+                scores=[{"score": "0-5", "prob": 90}, {"score": "5-0", "prob": 95}],
+                total_goals_band="0-1", expected_goals={"home": 1.6, "away": 1.2},
             )
         )
         self.assertEqual(errors, [])
-        self.assertEqual(record["probabilities"], {"home": 46, "draw": 27, "away": 27})
-        self.assertEqual([item["score"] for item in record["scores"]], ["2-1", "1-1"])
-        self.assertEqual(record["total_goals_band"], "4+")
+        derived = matchpred.derive(1.6, 1.2)
+        self.assertEqual(record["probabilities"], derived["probabilities"])
+        self.assertEqual(record["scores"], derived["scores"])
+        self.assertEqual(record["total_goals_band"], derived["total_goals_band"])
+        self.assertEqual(record["score_model"], "poisson-v1")
+        self.assertEqual(sum(record["probabilities"].values()), 100)
 
-    def test_rejects_invalid_input(self) -> None:
-        _, errors = matchpred.validate(prediction("甲队", "甲队", (45, 30, 30), scores=[{"score": "胜", "prob": 12}], kickoff="下周六"))
-        joined = "\n".join(errors)
-        for expected in ("home 与 away", "kickoff", "scores[0]", "合计为 105"):
-            self.assertIn(expected, joined)
 
-    def test_rejects_scores_out_of_order(self) -> None:
-        _, errors = matchpred.validate(prediction("甲队", "乙队", (45, 27, 28), scores=[{"score": "1-0", "prob": 9}, {"score": "1-1", "prob": 11}]))
-        self.assertIn("scores 必须按概率从高到低排列", errors)
+class DeriveTests(unittest.TestCase):
+    def test_independent_poisson(self) -> None:
+        result = matchpred.derive(1.6, 0.9)
+        # 1-0 的概率是主队进 1 球的概率乘以客队不进球的概率。
+        self.assertEqual(result["scores"][0]["score"], "1-0")
+        self.assertAlmostEqual(result["scores"][0]["prob"], 100 * math.exp(-1.6) * 1.6 * math.exp(-0.9), places=1)
+        self.assertEqual([item["score"] for item in result["scores"]], ["1-0", "1-1", "2-0", "2-1", "0-0"])
+        probs = [item["prob"] for item in result["scores"]]
+        self.assertEqual(probs, sorted(probs, reverse=True))
+        self.assertAlmostEqual(sum(result["total_goals"].values()), 100, delta=0.2)  # 各项保留一位小数
+        # 3 球及以上的概率 = 全部概率减去 2 球及以下的六个比分（0-0、1-0、0-1、1-1、2-0、0-2）。
+        under = 1 + 1.6 + 0.9 + 1.6 * 0.9 + 1.6**2 / 2 + 0.9**2 / 2
+        self.assertAlmostEqual(result["over_2_5"], 100 * (1 - math.exp(-2.5) * under), places=1)
+
+    def test_known_values(self) -> None:
+        # 客队预期进球为 0 时，客队不可能进球：主胜概率等于主队至少进一球的概率。
+        result = matchpred.derive(1.5, 0)
+        self.assertEqual(result["probabilities"], {"home": 78, "draw": 22, "away": 0})
+        self.assertTrue(all(int(item["score"][2]) == 0 for item in result["scores"]))
+        # 两队预期进球相同时没有主场倾向，三项概率以平局为中轴。
+        self.assertEqual(matchpred.derive(1.15, 1.15)["probabilities"], {"home": 36, "draw": 28, "away": 36})
+        # 预期总进球越高，平局概率越低。
+        self.assertGreater(matchpred.derive(1.0, 1.0)["probabilities"]["draw"], matchpred.derive(2.2, 2.2)["probabilities"]["draw"])
+        self.assertEqual(matchpred.derive(3.0, 0.5)["total_goals_band"], "4+")
+
+    def test_cli_prints_distribution(self) -> None:
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = matchpred.main(["derive", "1.6", "1.2"])
+        self.assertEqual(code, 0)
+        self.assertIn("主胜 / 平局 / 客胜：46% / 25% / 29%", output.getvalue())
+        self.assertIn("1-1   11.7%", output.getvalue())
 
 
 class ScoringTests(unittest.TestCase):
@@ -78,10 +127,26 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(scoring["outcome"], "draw")
         self.assertTrue(scoring["exact_hit"] is False)
         self.assertTrue(scoring["score_list_hit"] is True)
+        self.assertEqual(scoring["score_rank"], 2)
         self.assertAlmostEqual(scoring["log_loss"], 1.3863, places=4)
         self.assertAlmostEqual(scoring["brier"], 0.875, places=4)
         self.assertEqual(scoring["goals_error"], -0.4)
         self.assertTrue(scoring["total_goals_band_hit"] is True)
+
+    def test_score_hit_rates_compare_with_stated_probabilities(self) -> None:
+        # 三场的实际比分分别是 1-0（第 1 位）、1-1（第 2 位）、0-1（不在列表里）。
+        record = prediction("甲队", "乙队", (50, 25, 25), scores=[{"score": "1-0", "prob": 20}, {"score": "1-1", "prob": 30}])
+        cases = []
+        for home, away in ((1, 0), (1, 1), (0, 1)):
+            case = json.loads(json.dumps(record))
+            case["result"] = {"scoring": matchpred.score_prediction(case, home, away), "home": home, "away": away}
+            cases.append(case)
+        stats = matchpred.summarize(cases)
+        self.assertAlmostEqual(stats["exact_rate"], 100 / 3)
+        self.assertAlmostEqual(stats["top2_rate"], 200 / 3)
+        self.assertAlmostEqual(stats["list_rate"], 200 / 3)
+        # 模型给出的平均概率：首选 20%，前两位合计 50%。命中率长期低于这些值，说明比分概率给高了。
+        self.assertEqual((stats["exact_prob"], stats["top2_prob"]), (20, 50))
 
     def test_baseline_loses_when_away_team_wins(self) -> None:
         record = json.loads(json.dumps(prediction("甲队", "乙队", (20, 25, 55))))
@@ -205,11 +270,11 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("| 未记录（样本少） |", out)
 
     def test_invalid_record_is_not_saved(self) -> None:
-        bad = prediction("甲队", "乙队", (45, 30, 30))
+        bad = prediction("甲队", "乙队", (45, 30, 30), expected_goals=None)
         self.report.write_text("```json\n" + json.dumps(bad, ensure_ascii=False) + "\n```", encoding="utf-8")
         code, out = self.run_cli("save", "--file", str(self.report))
         self.assertEqual(code, 1, out)
-        self.assertIn("合计为 105", out)
+        self.assertIn("expected_goals", out)
         self.assertEqual(list(self.records_dir.glob("*.json")), [])
 
 

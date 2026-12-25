@@ -30,9 +30,10 @@ def record(home: str, away: str, probs: tuple[int, int, int], **overrides) -> di
         "stage": "第17轮",
         "home": home,
         "away": away,
+        # 胜平负概率、比分和总进球区间由服务端按预期进球计算；这里手写的值模拟模型在报告里填写的内容。
         "probabilities": dict(zip(("home", "draw", "away"), probs)),
         "scores": [{"score": "2-1", "prob": 13}, {"score": "1-1", "prob": 11}],
-        "expected_goals": {"home": 1.6, "away": 1.0},
+        "expected_goals": {"home": 2.2, "away": 1.3},  # 这组预期进球下，概率最高的比分是 2-1
         "total_goals_band": "2-3",
         "confidence": "中",
         "key_risk": "轮换",
@@ -49,7 +50,7 @@ class FakeRunner:
             record("阿森纳", "切尔西", (48, 27, 25)),  # 队名与输入一致
             record("利物浦", "曼城", (40, 26, 34), kickoff="2026-12-27"),  # 输入写的是“利物浦队”
             record("拜仁", "多特", (55, 22, 23), kickoff="下周六"),  # 开球时间无效，应改用今天
-            {"home": "皇马", "away": "巴萨", "probabilities": {"home": 60, "draw": 30, "away": 20}},  # 不合规
+            {"home": "皇马", "away": "巴萨", "probabilities": {"home": 60, "draw": 30, "away": 20}},  # 缺少预期进球，不合规
         ]
         self.calls: list[dict] = []
 
@@ -109,17 +110,21 @@ class MatchPredictionAPITests(unittest.TestCase):
 
         first, second, third, fourth = data["predictions"]
         self.assertEqual(first["prediction"]["outcome"], "主胜")
-        self.assertEqual(first["prediction"]["probabilities"], {"home": 48, "draw": 27, "away": 25})
-        self.assertEqual(first["prediction"]["top_scores"][0], {"score": "2-1", "prob": 13})
+        # 采用的是按预期进球 2.2 对 1.3 计算的结果，不是模型手写的 48 / 27 / 25。
+        self.assertEqual(first["prediction"]["probabilities"], {"home": 58, "draw": 20, "away": 22})
+        self.assertEqual(first["prediction"]["top_scores"][0], {"score": "2-1", "prob": 9.5})
         self.assertEqual(first["status"], "saved")
-        self.assertTrue((self.root / first["report"]).exists())
+        report = (self.root / first["report"]).read_text(encoding="utf-8")
+        self.assertIn("## 服务端按预期进球计算的结果", report)
+        self.assertIn("| 阿森纳 vs 切尔西 | 2.2-1.3 | 58% / 20% / 22% | 2-1（9.5%）、1-1（8.6%）", report)
+        self.assertNotIn("| 皇马 vs 巴萨 |", report)  # 不合规的记录没有计算结果
 
         self.assertEqual(second["status"], "saved")  # “利物浦队”对应上了“利物浦”
         self.assertEqual(second["home"], "利物浦队")
         self.assertEqual(third["status"], "saved")
         self.assertTrue(third["match_id"].startswith("20"))  # 无效的开球时间被替换成了日期
         self.assertEqual(fourth["status"], "invalid")
-        self.assertIn("合计为 110", fourth["message"])
+        self.assertIn("expected_goals", fourth["message"])
 
     def test_repeated_prediction_keeps_the_first_one(self) -> None:
         first = self.predict()["predictions"][0]
@@ -128,21 +133,25 @@ class MatchPredictionAPITests(unittest.TestCase):
         same = self.predict()["predictions"][0]
         self.assertEqual(same["status"], "unchanged")
 
+        # 只改手写的概率、预期进球不变时，计算结果相同，仍视为同一条预测。
         self.runner.records = [record("阿森纳", "切尔西", (30, 30, 40))]
+        self.assertEqual(self.predict()["predictions"][0]["status"], "unchanged")
+
+        self.runner.records = [record("阿森纳", "切尔西", (30, 30, 40), expected_goals={"home": 1.0, "away": 1.6})]
         different = self.predict()["predictions"][0]
         self.assertEqual(different["status"], "conflict")
-        self.assertEqual(different["prediction"]["probabilities"], {"home": 48, "draw": 27, "away": 25})
+        self.assertEqual(different["prediction"]["probabilities"], {"home": 58, "draw": 20, "away": 22})
 
         replaced = self.predict(force=True)["predictions"][0]
         self.assertEqual(replaced["status"], "replaced")
-        self.assertEqual(replaced["prediction"]["probabilities"], {"home": 30, "draw": 30, "away": 40})
+        self.assertEqual(replaced["prediction"]["probabilities"], {"home": 24, "draw": 25, "away": 51})
 
         client.post("/api/v1/match-prediction/results", json={
             "results": [{"match_id": first["match_id"], "score": "1-0"}]})
         again = self.predict()["predictions"][0]
         self.assertEqual(again["match_id"], first["match_id"])
         self.assertEqual(again["status"], "locked")
-        self.assertEqual(again["prediction"]["probabilities"], {"home": 30, "draw": 30, "away": 40})
+        self.assertEqual(again["prediction"]["probabilities"], {"home": 24, "draw": 25, "away": 51})
 
     def test_without_save_nothing_is_stored(self) -> None:
         data = self.predict(save=False)

@@ -96,7 +96,7 @@ def build_prompt(matches: list[dict], research: list[dict] | None = None) -> str
             text += "\n".join(_research_block(match, facts)) + "\n\n"
     text += (
         "运行约束：\n"
-        "- 报告和预测记录由服务端保存。不要写入或修改任何文件，不要查找或运行保存命令。\n"
+        "- 报告和预测记录由服务端保存。不要写入或修改任何文件，不要查找或运行任何命令，包括 skill 里的 derive 和 save。\n"
         "- 今天的日期已在上面给出，不要再到文件里查找日期。\n"
         "- 只需要读取该 skill 的 SKILL.md、references/competitions.md、references/lessons.md 和 template.md，"
         "不要读取脚本源码、CHANGELOG、README 或与比赛无关的目录。\n"
@@ -109,6 +109,9 @@ def build_prompt(matches: list[dict], research: list[dict] | None = None) -> str
         "2. 报告末尾必须附 prediction-record 代码块，每场比赛一个 JSON 对象，字段与 skill 的 template.md 一致。\n"
         "3. 代码块中的 home、away 必须与上表中的球队名称逐字一致；表中写了“请确认”的项目，"
         "无法核实就按你的判断填写，并在 missing_data 中注明。\n"
+        "4. prediction-record 中的 expected_goals 是核心结论：胜平负概率、比分概率和总进球区间由服务端根据它计算，"
+        "并覆盖记录中的 probabilities、scores 和 total_goals_band。报告“预测结论”里的这三项按你对预期进球的估计填写，"
+        "并在该节写明这三项最终以服务端按预期进球计算的结果为准。\n"
     )
     return text
 
@@ -332,13 +335,10 @@ def predict_matches(
         "包含 prediction-record" if "prediction-record" in response else "没有 prediction-record",
     )
 
-    report_path = None
-    if save:
-        report_path = _write_report(response, matches, model, prompt)
-
     raws = matchpred.extract_records(response)
     outcomes = _prepare(raws, matches)
     if save:
+        report_path = _write_report(response, matches, model, prompt, outcomes)
         matchpred.store_records(outcomes, records_dir, force=force, report=report_path, model=model)
     for outcome in outcomes:
         detail = "；".join(outcome["errors"])[:200] if outcome["errors"] else "记录格式合规"
@@ -459,12 +459,40 @@ def _base_item(match: dict, found: int, research: dict | None = None) -> dict:
     }
 
 
-def _write_report(response: str, matches: list[dict], model: str, prompt: str) -> Path:
+def _derived_table(outcomes: list[dict]) -> str:
+    """把按预期进球算出的结果附在报告末尾。正文里的这三项是模型自己的估算，预测记录采用的是这里的数值。"""
+    rows = [
+        "| {home} vs {away} | {home_goals:g}-{away_goals:g} | {home_win}% / {draw}% / {away_win}% | {scores} | {band} |".format(
+            home=record["home"], away=record["away"],
+            home_goals=record["expected_goals"]["home"], away_goals=record["expected_goals"]["away"],
+            home_win=record["probabilities"]["home"], draw=record["probabilities"]["draw"],
+            away_win=record["probabilities"]["away"],
+            scores="、".join(f"{item['score']}（{item['prob']:g}%）" for item in record["scores"]),
+            band=record["total_goals_band"],
+        )
+        for outcome in outcomes
+        if outcome["status"] == "ready"
+        for record in [outcome["record"]]
+    ]
+    if not rows:
+        return ""
+    return (
+        "\n\n---\n\n## 服务端按预期进球计算的结果\n\n"
+        "胜平负概率、比分概率和总进球区间由脚本根据两队的预期进球按泊松分布计算，预测记录保存的是下表的数值。"
+        "正文“预测结论”中的这三项是模型自己的估算，与下表不同时以下表为准；"
+        "这场比赛已有另一份未开奖的预测时，生效的是已保存的那一份。\n\n"
+        "| 对阵 | 预期进球 | 主胜 / 平 / 客胜 | 前几位比分（概率） | 总进球区间 |\n"
+        "|---|---|---|---|---|\n" + "\n".join(rows) + "\n"
+    )
+
+
+def _write_report(response: str, matches: list[dict], model: str, prompt: str, outcomes: list[dict] | None = None) -> Path:
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     first = matches[0]
     name = f"{datetime.now():%Y%m%d-%H%M%S}-{matchpred.slug(first['home'])}-vs-{matchpred.slug(first['away'])}.md"
     path = REPORTS_DIR / name
-    path.write_text(f"<!-- model: {model} -->\n\n{prompt}\n\n---\n\n{response}\n", encoding="utf-8")
+    derived = _derived_table(outcomes or [])
+    path.write_text(f"<!-- model: {model} -->\n\n{prompt}\n\n---\n\n{response}\n{derived}", encoding="utf-8")
     return path
 
 

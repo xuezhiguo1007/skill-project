@@ -112,14 +112,15 @@
 
 `skills/match-score-prediction` 是一个不限赛事的足球比分预测 skill，带有“预测 → 开奖打分 → 诊断偏差 → 修订 skill”的闭环：
 
-1. 预测时按 skill 输出报告，报告末尾带有结构化的 `prediction-record`，由脚本保存到 `data/match-prediction/records/`
+1. 预测时按 skill 输出报告，报告末尾带有结构化的 `prediction-record`，由脚本保存到 `data/match-prediction/records/`。模型给出的是两队的预期进球；胜平负概率、比分概率和总进球区间由 `matchpred.py derive` 按泊松分布计算，保存记录时一律按预期进球重新计算
 2. 比赛结束后记录实际比分，脚本计算方向命中、比分命中、对数损失等指标
-3. 脚本生成复盘报告，标出样本量足够且偏差明显的分组（平局概率、热门球队信心、预期进球、置信度区分度等），并按 skill 版本和预测模型分组统计；预测记录的 `model` 字段是实际生成该预测的模型，用接口预测时由服务端写入，用命令行保存时取报告开头的 `<!-- model: ... -->`
+3. 脚本生成复盘报告，列出方向命中和各范围比分的命中率（与模型给出的概率对比），标出样本量足够且偏差明显的分组（平局概率、热门球队信心、预期进球、置信度区分度等），并按 skill 版本、比分计算方式和预测模型分组统计；预测记录的 `model` 字段是实际生成该预测的模型，用接口预测时由服务端写入，用命令行保存时取报告开头的 `<!-- model: ... -->`
 4. 诊断流程和修改规则见 `skills/match-score-prediction/references/evolution-playbook.md`：已开奖预测每满 4 场复盘一次，不足 4 场时不修改 skill，修改需要用户确认，每次修改都升版本并写入变更记录
 
 命令行方式：
 
 ```bash
+python skills/match-score-prediction/scripts/matchpred.py derive 1.6 1.2
 python skills/match-score-prediction/scripts/matchpred.py save --file <预测报告.md>
 python skills/match-score-prediction/scripts/matchpred.py resolve <match_id> 2-1 --note "赛后备注"
 python skills/match-score-prediction/scripts/matchpred.py report
@@ -483,7 +484,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/match-prediction/predict \
 
 - `prediction`：最可能的方向、胜平负概率、按概率排序的比分、预期进球、总进球区间、置信度、关键风险
 - `match_id`：回填实际比分时使用
-- `status`：`saved` 新保存；`unchanged` 与已有预测相同；`locked` 该场已开奖，返回的是当时的预测；`conflict` 已有另一份未开奖的预测，返回的是已保存的那份；`missing` 模型没有为这场生成预测记录；`invalid` 模型给出的概率等字段不合规
+- `status`：`saved` 新保存；`unchanged` 与已有预测相同；`locked` 该场已开奖，返回的是当时的预测；`conflict` 已有另一份未开奖的预测，返回的是已保存的那份；`missing` 模型没有为这场生成预测记录；`invalid` 模型给出的记录不合规，例如缺少两队的预期进球
 - `report`：完整分析报告的保存路径；`data.report` 是模型输出的完整报告
 - `web_research`：这场比赛的联网检索情况。`status` 为 `ok` 时，`found` 是查到的项目数，`missing` 是没查到的项目名；`failed` 表示检索出错，`reason` 给出原因；`started` 表示比赛已经开球，这时不检索，避免赛后的信息被当成本场预测的依据
 

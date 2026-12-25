@@ -2,6 +2,7 @@
 """比分预测的记录、打分与诊断工具。只依赖标准库。
 
 用法（在仓库根目录执行）：
+  python skills/match-score-prediction/scripts/matchpred.py derive 1.6 1.2
   python skills/match-score-prediction/scripts/matchpred.py save --file 报告.md
   python skills/match-score-prediction/scripts/matchpred.py list [--pending]
   python skills/match-score-prediction/scripts/matchpred.py resolve <match_id> 2-1 --note "..."
@@ -10,6 +11,9 @@
 
 每场比赛一个 JSON 文件，保存在 data/match-prediction/records/。
 预测一经保存不可改写；开奖后由 resolve 写入实际比分和得分。
+
+胜平负概率、比分概率和总进球区间不采用报告里手写的数值：保存时一律由 derive 按两队的
+预期进球计算，保证三项结果互相一致。0.2.0 之前保存的记录没有 score_model 字段，是手写的。
 """
 
 from __future__ import annotations
@@ -37,6 +41,9 @@ CONFIDENCES = ("高", "中", "低")
 # 判定偏差信号所需的最少场次：已开奖预测每满这么多场复盘一次。
 MIN_SAMPLE = 4
 OUTCOME_NAMES = {"home": "主胜", "draw": "平局", "away": "客胜"}
+# 比分由两队各自的预期进球按泊松分布计算：两队进球相互独立，均值等于各自的预期进球。
+SCORE_MODEL = "poisson-v1"
+MAX_GOALS = 10  # 每队最多计算到 10 球，截掉的部分按比例归一
 MODEL_HEADER = re.compile(r"<!--\s*model:\s*(.+?)\s*-->")
 
 
@@ -82,15 +89,51 @@ def band_of(goals: int) -> str:
     return BANDS[0] if goals <= 1 else BANDS[1] if goals <= 3 else BANDS[2]
 
 
-def normalize_band(text: object) -> str | None:
-    if text is None:
-        return None
-    compact = re.sub(r"[\s球个]|以上|及以上", "", str(text))
-    numbers = re.findall(r"\d+", compact)
-    if not numbers:
-        return None
-    low = int(numbers[0])
-    return BANDS[0] if low <= 1 else BANDS[1] if low == 2 else BANDS[2]
+def _poisson(k: int, goals: float) -> float:
+    return math.exp(-goals) * goals**k / math.factorial(k)
+
+
+def _round_percent(values: dict[str, float]) -> dict[str, int]:
+    """把合计为 100 的比例取整；四舍五入后合计可能差 1，把差值补到概率最大的一项上。"""
+    rounded = {name: int(round(value)) for name, value in values.items()}
+    drift = 100 - sum(rounded.values())
+    if drift:
+        biggest = max(rounded, key=lambda name: rounded[name])
+        rounded[biggest] += drift
+    return rounded
+
+
+def derive(home_goals: float, away_goals: float, top: int = 5) -> dict:
+    """由两队的预期进球计算胜平负概率、比分概率和总进球分布。
+
+    返回的 probabilities、scores、total_goals_band 与预测记录中的同名字段格式相同，
+    另附 total_goals（三个总进球区间各自的概率）和 over_2_5（合计 3 球及以上的概率），都是百分数。
+    """
+    matrix = {
+        (home, away): _poisson(home, home_goals) * _poisson(away, away_goals)
+        for home in range(MAX_GOALS + 1)
+        for away in range(MAX_GOALS + 1)
+    }
+    total = sum(matrix.values())
+    matrix = {score: prob / total for score, prob in matrix.items()}
+    outcome = {"home": 0.0, "draw": 0.0, "away": 0.0}
+    goals = {band: 0.0 for band in BANDS}
+    over_2_5 = 0.0
+    for (home, away), prob in matrix.items():
+        outcome["home" if home > away else "away" if home < away else "draw"] += prob
+        goals[band_of(home + away)] += prob
+        if home + away >= 3:
+            over_2_5 += prob
+    # 概率相同时，总进球少的比分排在前面，再按主队进球数排序，保证每次输出顺序一致。
+    ranked = sorted(matrix.items(), key=lambda item: (-item[1], sum(item[0]), item[0][0]))
+    return {
+        "expected_goals": {"home": home_goals, "away": away_goals},
+        "probabilities": _round_percent({name: value * 100 for name, value in outcome.items()}),
+        "scores": [{"score": f"{home}-{away}", "prob": round(prob * 100, 1)} for (home, away), prob in ranked[:top]],
+        "total_goals_band": max(goals, key=lambda band: goals[band]),
+        "total_goals": {band: round(value * 100, 1) for band, value in goals.items()},
+        "over_2_5": round(over_2_5 * 100, 1),
+    }
 
 
 def stage_kind(stage: str) -> str:
@@ -193,65 +236,24 @@ def validate(raw: dict) -> tuple[dict, list[str]]:
         errors.append("neutral 必须是 true 或 false")
     record["neutral"] = neutral
 
-    # 胜平负概率：合计必须为 100；偏差不超过 1 时按比例归一。
-    probs = raw.get("probabilities") or {}
-    parsed = {name: to_number(probs.get(name)) if isinstance(probs, dict) else None for name in OUTCOME_NAMES}
-    if any(value is None or not 0 < value < 100 for value in parsed.values()):
-        errors.append("probabilities 的 home / draw / away 必须是 0 到 100 之间的数字")
-    else:
-        clean = {name: float(value) for name, value in parsed.items()}
-        total = sum(clean.values())
-        if abs(total - 100) > 1:
-            errors.append(f"probabilities 合计为 {total:g}，必须等于 100")
-        else:
-            scaled = {name: value * 100 / total for name, value in clean.items()}
-            record["probabilities"] = {name: int(round(value)) for name, value in scaled.items()}
-            # 四舍五入后合计可能差 1，把差值补到概率最大的一项上。
-            drift = 100 - sum(record["probabilities"].values())
-            if drift:
-                biggest = max(record["probabilities"], key=record["probabilities"].get)
-                record["probabilities"][biggest] += drift
-            if abs(total - 100) > 0.01:
-                record["_normalized"] = True
-
-    scores = raw.get("scores")
-    if not isinstance(scores, list) or not 1 <= len(scores) <= 5:
-        errors.append("scores 必须是 1 到 5 个元素的数组")
-        scores = []
-    normalized_scores: list[dict] = []
-    previous = math.inf
-    for index, item in enumerate(scores):
-        item = item if isinstance(item, dict) else {}
-        pair = parse_score(item.get("score"))
-        prob = to_number(item.get("prob"))
-        if pair is None:
-            errors.append(f"scores[{index}] 的比分格式应为 \"2-1\"")
-            continue
-        if prob is None or not 0 < prob <= 100:
-            errors.append(f"scores[{index}] 的 prob 必须是 0 到 100 之间的数字")
-            continue
-        if prob > previous:
-            errors.append("scores 必须按概率从高到低排列")
-        previous = prob
-        normalized_scores.append({"score": f"{pair[0]}-{pair[1]}", "prob": prob})
-    if len({item["score"] for item in normalized_scores}) != len(normalized_scores):
-        errors.append("scores 中有重复比分")
-    if normalized_scores and sum(item["prob"] for item in normalized_scores) > 100:
-        errors.append("scores 的概率合计超过 100")
-    record["scores"] = normalized_scores
-
+    # 胜平负概率、比分概率和总进球区间都由预期进球计算，报告里手写的同名字段不采用。
     goals = raw.get("expected_goals") or {}
     record["expected_goals"] = (
         {name: to_number(goals.get(name)) for name in ("home", "away")} if isinstance(goals, dict) else {}
     )
-    for name, value in record["expected_goals"].items():
-        if value is None or value < 0:
-            errors.append(f"expected_goals.{name} 必须是不小于 0 的数字")
-
-    band = normalize_band(raw.get("total_goals_band"))
-    if band is None:
-        errors.append(f"total_goals_band 必须是 {' / '.join(BANDS)} 之一")
-    record["total_goals_band"] = band
+    home_goals, away_goals = (record["expected_goals"].get(name) for name in ("home", "away"))
+    if home_goals is None or away_goals is None or home_goals < 0 or away_goals < 0:
+        errors.append("expected_goals 的 home 和 away 必须是不小于 0 的数字")
+    elif home_goals + away_goals == 0:
+        errors.append("expected_goals 的合计必须大于 0")
+    else:
+        derived = derive(home_goals, away_goals)
+        record.update(
+            probabilities=derived["probabilities"],
+            scores=derived["scores"],
+            total_goals_band=derived["total_goals_band"],
+            score_model=SCORE_MODEL,
+        )
 
     if record["confidence"] not in CONFIDENCES:
         errors.append("confidence 必须是 高 / 中 / 低")
@@ -343,7 +345,7 @@ def store_records(
             continue
 
         _write(path, record)
-        outcome.update(status="saved", normalized=bool(record.get("_normalized")))
+        outcome.update(status="saved")
     return outcomes
 
 
@@ -363,8 +365,7 @@ def _print_outcome(outcome: dict) -> None:
         for error in outcome["errors"]:
             print(f"    - {error}")
     elif status == "saved":
-        note = "（概率合计不等于 100，已按比例归一）" if outcome.get("normalized") else ""
-        print(f"✓ {label} 已保存：{name}{' ' + note if note else ''}")
+        print(f"✓ {label} 已保存：{name}（胜平负概率、比分和总进球区间已按预期进球计算）")
     elif status == "unchanged":
         print(f"- {label} 已有相同预测，跳过：{name}")
     elif status == "locked":
@@ -384,7 +385,6 @@ def _display_path(path: Path) -> str:
 
 
 def _write(path: Path, record: dict) -> None:
-    record.pop("_normalized", None)
     path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
@@ -410,11 +410,16 @@ def outcome_of(home: int, away: int) -> str:
     return "home" if home > away else "away" if home < away else "draw"
 
 
+def score_rank(record: dict, home: int, away: int) -> int | None:
+    """实际比分在预测比分列表中排第几位；不在列表中返回 None。"""
+    actual = f"{home}-{away}"
+    return next((rank for rank, item in enumerate(record["scores"], 1) if item["score"] == actual), None)
+
+
 def score_prediction(record: dict, home: int, away: int) -> dict:
     probs = record["probabilities"]
     outcome = outcome_of(home, away)
     predicted = max(probs, key=probs.get)
-    actual_score = f"{home}-{away}"
     expected = record.get("expected_goals") or {}
     expected_total = sum(expected.values()) if expected else None  # 保存时已校验为非负数字
     goals = home + away
@@ -426,8 +431,9 @@ def score_prediction(record: dict, home: int, away: int) -> dict:
         "log_loss": round(-math.log(max(probs[outcome], 0.01) / 100), 4),
         "brier": round(sum((probs[name] / 100 - (name == outcome)) ** 2 for name in OUTCOME_NAMES), 4),
         "base_log_loss": round(-math.log(max(BASELINE[outcome], 0.01) / 100), 4),
-        "exact_hit": record["scores"][0]["score"] == actual_score,
-        "score_list_hit": any(item["score"] == actual_score for item in record["scores"]),
+        "exact_hit": record["scores"][0]["score"] == f"{home}-{away}",
+        "score_rank": score_rank(record, home, away),
+        "score_list_hit": any(item["score"] == f"{home}-{away}" for item in record["scores"]),
         "total_goals": goals,
         "total_goals_band": band_of(goals),
         "total_goals_band_hit": record.get("total_goals_band") == band_of(goals),
@@ -481,6 +487,10 @@ def summarize(cases: list[dict]) -> dict | None:
         return None
     scorings = [case["result"]["scoring"] for case in cases]
     mean = lambda key: sum(item[key] for item in scorings) / len(cases)
+    # 实际比分在预测列表中排第几位。按记录重新计算，早期记录的得分里没有这一项。
+    ranks = [score_rank(case, case["result"]["home"], case["result"]["away"]) for case in cases]
+    hit = lambda size: sum(rank is not None and rank <= size for rank in ranks) / len(cases) * 100
+    stated = lambda size: sum(sum(item["prob"] for item in case["scores"][:size]) for case in cases) / len(cases)
     return {
         "n": len(cases),
         "hit_rate": mean("outcome_hit") * 100,
@@ -488,10 +498,19 @@ def summarize(cases: list[dict]) -> dict | None:
         "log_loss": mean("log_loss"),
         "brier": mean("brier"),
         "base_log_loss": mean("base_log_loss"),
-        "exact_rate": mean("exact_hit") * 100,
-        "list_rate": mean("score_list_hit") * 100,
+        "exact_rate": hit(1),
+        "top2_rate": hit(2),
+        "top3_rate": hit(3),
+        "list_rate": hit(5),
+        "exact_prob": stated(1),
+        "top2_prob": stated(2),
+        "top3_prob": stated(3),
+        "list_prob": stated(5),
         "band_rate": mean("total_goals_band_hit") * 100,
     }
+
+
+SCORE_RANGES = (("首选比分", "exact"), ("前两位比分", "top2"), ("前三位比分", "top3"), ("前五位比分", "list"))
 
 
 def favorite_bucket(case: dict) -> str:
@@ -506,6 +525,7 @@ SEGMENTS = (
     ("按赛事", lambda case: case.get("competition") or "未填写"),
     ("按阶段类型", lambda case: stage_kind(case.get("stage") or "")),
     ("按 skill 版本", lambda case: case.get("skill_version") or "unknown"),
+    ("按比分计算方式", lambda case: case.get("score_model") or "手写"),
     ("按模型", lambda case: case.get("model") or "未记录"),
 )
 
@@ -601,12 +621,22 @@ def build_report(records: list[dict], min_n: int) -> tuple[str, list[dict]]:
         f"| 平均对数损失（越低越好） | {overall['log_loss']:.3f} |",
         f"| 对照：固定概率（主 45 / 平 25 / 客 30）的对数损失 | {overall['base_log_loss']:.3f} |",
         f"| 平均 Brier 分数（越低越好） | {overall['brier']:.3f} |",
-        f"| 首选比分命中率 | {overall['exact_rate']:.0f}% |",
-        f"| 前几名比分命中率 | {overall['list_rate']:.0f}% |",
         f"| 总进球区间命中率 | {overall['band_rate']:.0f}% |",
         f"| 平均预期总进球 / 实际总进球 | {expected:.2f} / {actual:.2f} |",
         f"| 预测平局平均概率 / 实际平局率 | {draw_prob:.0f}% / {draw_rate:.0f}% |",
         f"| 涉及的 skill 版本 | {', '.join(versions)} |",
+        "",
+        "## 比分命中率",
+        "",
+        "命中率长期低于模型给出的概率，说明比分概率给高了；长期高于它，说明给低了。样本少于 30 场时两列的差距多半来自随机波动。",
+        "",
+        "| 范围 | 命中率 | 模型给出的平均概率 |",
+        "|---|---|---|",
+    ]
+    for label, key in SCORE_RANGES:
+        hits = round(overall[f"{key}_rate"] * overall["n"] / 100)
+        lines.append(f"| {label}命中率 | {overall[f'{key}_rate']:.0f}%（{hits}/{overall['n']}） | {overall[f'{key}_prob']:.0f}% |")
+    lines += [
         "",
         "## 分段统计",
         "",
@@ -701,8 +731,35 @@ def main(argv: list[str] | None = None) -> int:
     pack.add_argument("--min-n", type=int, default=MIN_SAMPLE, help=f"判定偏差信号所需的最少场次（默认 {MIN_SAMPLE}）")
     pack.add_argument("--out", type=Path, help="同时写入该文件")
 
+    calc = commands.add_parser("derive", help="由两队的预期进球计算胜平负概率、比分概率和总进球区间")
+    calc.add_argument("home_goals", type=float, help="主队预期进球，如 1.6")
+    calc.add_argument("away_goals", type=float, help="客队预期进球，如 1.2")
+    calc.add_argument("--top", type=int, default=5, help="列出概率最高的几个比分（默认 5）")
+    calc.add_argument("--json", action="store_true", help="以 JSON 输出，字段与预测记录一致")
+
     args = parser.parse_args(argv)
     records_dir: Path = args.records_dir
+
+    if args.command == "derive":
+        if not all(0 <= value <= MAX_GOALS for value in (args.home_goals, args.away_goals)) or args.top < 1:
+            parser.error("预期进球必须在 0 到 10 之间，--top 不小于 1")
+        if args.home_goals + args.away_goals == 0:
+            parser.error("两队的预期进球不能都是 0")
+        result = derive(args.home_goals, args.away_goals, args.top)
+        if args.json:
+            fields = ("expected_goals", "probabilities", "scores", "total_goals_band", "total_goals", "over_2_5")
+            print(json.dumps({field: result[field] for field in fields}, ensure_ascii=False, indent=2))
+            return 0
+        home, away = result["expected_goals"].values()
+        probs = result["probabilities"]
+        goals = "、".join(f"{band} {prob:g}%" for band, prob in result["total_goals"].items())
+        print(f"预期进球：主队 {home:g}，客队 {away:g}（合计 {home + away:g}）")
+        print(f"主胜 / 平局 / 客胜：{probs['home']}% / {probs['draw']}% / {probs['away']}%")
+        print(f"总进球区间：{goals}；最可能的是 {result['total_goals_band']}；3 球及以上 {result['over_2_5']:g}%")
+        print("比分概率：")
+        for rank, item in enumerate(result["scores"], 1):
+            print(f"  {rank}. {item['score']:<6}{item['prob']:g}%")
+        return 0
 
     if args.command == "save":
         if args.file:

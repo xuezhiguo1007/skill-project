@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "competition": "英格兰足球超级联赛",
+  "stage": "英超第17轮",
+  "home": "维拉",
+  "away": "利兹联",
+  "confidence": "低",
+  "key_risk": "利兹联客场失球很少，维拉主场本赛季进攻一般，比赛可能一球定胜负，1-1 落空",
+  "missing_data": [
+    "预计首发与轮换幅度（两队）",
+    "利兹联旅行距离与天气",
+    "维拉本场前后一周赛程",
+    "具体开球时间（来源不一致）"
+  ],
+  "lessons_applied": [
+    "L-001"
+  ],
+  "kickoff": "2026-12-26",
+  "neutral": false,
+  "probabilities": {
+    "home": 39,
+    "draw": 27,
+    "away": 34
+  },
+  "scores": [
+    {
+      "score": "1-1",
+      "prob": 12.8
+    },
+    {
+      "score": "1-0",
+      "prob": 10.7
+    },
+    {
+      "score": "0-1",
+      "prob": 9.9
+    },
+    {
+      "score": "2-1",
+      "prob": 8.3
+    },
+    {
+      "score": "0-0",
+      "prob": 8.2
+    }
+  ],
+  "expected_goals": {
+    "home": 1.3,
+    "away": 1.2
+  },
+  "total_goals_band": "2-3",
+  "match_id": "20261226-维拉-vs-利兹联",
+  "skill_version": "0.2.0",
+  "predicted_at": "2026-12-25T11:57:03+08:00",
+  "result": null,
+  "report": "data/match-prediction/reports/20261225-维拉-vs-利兹联.md",
+  "model": "deepseek-v4-1-flash-261017",
+  "score_model": "poisson-v1"
+}
